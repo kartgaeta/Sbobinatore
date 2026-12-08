@@ -479,7 +479,6 @@ if ($daAggiornare.Count -eq 0) {
 }
 
 # 4) download in una cartella temporanea e controllo che i file funzionino
-Write-Host ('       File aggiornati su GitHub: ' + (($daAggiornare | ForEach-Object { $_.name }) -join ', '))
 if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
 New-Item -ItemType Directory $tmp | Out-Null
 foreach ($r in $daAggiornare) {
@@ -518,7 +517,38 @@ foreach ($r in $daAggiornare) {
     }
 }
 
-# 4a) (v14) versione nuova e cosa cambia rispetto a quella installata
+# 4a) (v15) PRIMA di tutto il nuovo avvio.bat: se si', si installa solo lui e si riparte con quello nuovo,
+#     che poi mostra le novita' del programma a elenco puntato e chiede se aggiornarlo
+foreach ($r in @($daAggiornare)) {
+    if ($r.name -ine 'avvio.bat' -or -not (Test-Path -LiteralPath $r.name)) { continue }
+    $k = $r.name.ToLower()
+    Write-Host ''
+    Write-Host '       [!] Su GitHub c''e'' una nuova versione di avvio.bat (la finestra che controlla e installa gli aggiornamenti).'
+    Write-Host '       Vuoi aggiornarlo adesso? Premi S per si'', N per no.'
+    $scelta = Wait-Scelta 0 'sn'
+    if ($scelta -eq 'si') {
+        $ts  = Get-Date -Format 'yyyyMMdd_HHmmss'
+        $bak = Join-Path 'backup_versioni' ('prima_OTA_' + $ts)
+        New-Item -ItemType Directory $bak -Force | Out-Null
+        Copy-Item -LiteralPath $r.name -Destination $bak -Force
+        Copy-Item -LiteralPath (Join-Path $tmp $r.name) -Destination 'avvio_nuovo.bat' -Force
+        # nello stato cambia solo avvio.bat: il programma resta da aggiornare e lo propone il nuovo avvio.bat
+        $solo = @{}
+        foreach ($e in $installati.GetEnumerator()) { $solo[$e.Key] = $e.Value }
+        $solo[$k] = $r.sha
+        $solo.Remove('rifiutato:' + $k)
+        Show-Nascosto $stato
+        ($solo.GetEnumerator() | ForEach-Object { $_.Key + ' ' + $_.Value }) | Set-Content -LiteralPath $stato -Encoding ASCII -Force
+        Write-Host '       OK: riparto con il nuovo avvio.bat, poi ti mostro le novita'' del programma.'
+        exit 10
+    }
+    Write-Host '       OK, resta l''avvio.bat attuale (per questa versione non te lo richiedo).'
+    $daAggiornare = @($daAggiornare | Where-Object { $_.name -ne $r.name })
+    if ($installati[$k]) { $nuovoStato[$k] = $installati[$k] } else { $nuovoStato.Remove($k) }
+    $nuovoStato['rifiutato:' + $k] = $r.sha
+}
+
+# 4b) (v14) versione nuova del programma e cosa cambia rispetto a quella installata, a elenco puntato
 foreach ($r in @($daAggiornare)) {
     if ($r.name -notlike 'sbobina.py*') { continue }
     $nuova = Get-InfoVersione (Join-Path $tmp $r.name)
@@ -543,7 +573,7 @@ foreach ($r in @($daAggiornare)) {
     }
 }
 
-# 4b) sbobina.pyc gia' presente ma diverso da GitHub: si chiede se aggiornare o tornare indietro
+# 4c) sbobina.pyc gia' presente ma diverso da GitHub: si chiede se aggiornare o tornare indietro
 foreach ($r in @($daAggiornare)) {
     if ($r.name -notlike '*.pyc' -or -not (Test-Path -LiteralPath $r.name)) { continue }   # se manca si scarica e basta
     $k = $r.name.ToLower()
@@ -569,23 +599,6 @@ foreach ($r in @($daAggiornare)) {
         Write-Host '       OK, resta la versione attuale.'
         $daAggiornare = @($daAggiornare | Where-Object { $_.name -ne $r.name })
         if ($installati[$k]) { $nuovoStato[$k] = $installati[$k] } else { $nuovoStato.Remove($k) }
-    }
-}
-# 4c) nuovo avvio.bat su GitHub: si installa solo se l'utente dice di si'
-foreach ($r in @($daAggiornare)) {
-    if ($r.name -ine 'avvio.bat' -or -not (Test-Path -LiteralPath $r.name)) { continue }
-    $k = $r.name.ToLower()
-    Write-Host ''
-    Write-Host '       [!] Su GitHub c''e'' una nuova versione di avvio.bat.'
-    Write-Host '       Vuoi aggiornarlo adesso? Premi S per si'', N per no.'
-    $scelta = Wait-Scelta 0 'sn'
-    if ($scelta -eq 'si') {
-        Write-Host '       OK: lo scarico, chiudo questa finestra e riparto con quello nuovo.'
-    } else {
-        Write-Host '       OK, resta l''avvio.bat attuale (per questa versione non te lo richiedo).'
-        $daAggiornare = @($daAggiornare | Where-Object { $_.name -ne $r.name })
-        if ($installati[$k]) { $nuovoStato[$k] = $installati[$k] } else { $nuovoStato.Remove($k) }
-        $nuovoStato['rifiutato:' + $k] = $r.sha
     }
 }
 if ($daAggiornare.Count -eq 0) {
