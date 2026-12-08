@@ -10,13 +10,13 @@ if not "%1" == "max" (
 
 cd /d "%~dp0"
 :: ===================== AGGIORNAMENTO AUTOMATICO (OTA) =====================
-:: Metti qui il TUO repository GitHub (deve essere PUBBLICO) nel formato utente/nome-repository
-:: e il ramo. Nel repository servono: versione.txt + i file elencati in OTA_FILES.
-:: Quando pubblichi una modifica, cambia il numero in versione.txt: chi avvia avvio.bat la riceve da solo.
-:: Per disattivare l'aggiornamento automatico lascia vuoto OTA_REPO.
+:: Repository GitHub PUBBLICO da cui arrivano gli aggiornamenti (va bene sia utente/nome sia il link completo).
+:: Ad ogni avvio confronta i file qui sotto con quelli su GitHub: se sono identici non scarica nulla,
+:: se su GitHub ce n'e' uno piu' recente lo scarica, lo controlla e lo installa (la versione vecchia va in backup_versioni).
+:: I file che non esistono su GitHub vengono ignorati. Per disattivare l'aggiornamento lascia vuoto OTA_REPO.
 set "OTA_REPO=https://github.com/kartgaeta/Sbobinatore.git"
 set "OTA_BRANCH=main"
-set "OTA_FILES=sbobina.py avvio.bat"
+set "OTA_FILES=sbobina.pyc sbobina.py avvio.bat"
 :: =========================================================================
 
 title Sbobina IA Launcher
@@ -184,46 +184,28 @@ if %errorlevel% neq 0 (
     if %errorlevel% neq 0 (
         echo.
         echo [ATTENZIONE] Python non e' installato! Download in automatico...
-        winget install -e --id Python.Python.3.11 --accept-package-agreements --accept-source-agreements >nul
+        winget install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements >nul
         start /MAX cmd /c "%~f0" max
         exit
     )
 )
 
 :: ===================== AGGIORNAMENTO AUTOMATICO (OTA) =====================
+:: Il codice PowerShell che fa il controllo e' in fondo a questo file, dopo la riga #==OTAPS==#
 if "%OTA_REPO%"=="" goto OTA_FINE
-echo [OTA] Controllo aggiornamenti su GitHub (%OTA_REPO%)...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $base='https://raw.githubusercontent.com/%OTA_REPO%/%OTA_BRANCH%'; $tmp='.ota_tmp'; if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }; New-Item -ItemType Directory $tmp | Out-Null; try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 -Uri ($base + '/versione.txt') -OutFile ($tmp + '\versione.txt') } catch { exit 2 }; $r=(Get-Content ($tmp + '\versione.txt') -Raw).Trim(); $l=''; if (Test-Path 'versione.txt') { $l=(Get-Content 'versione.txt' -Raw).Trim() }; $manca=$false; foreach ($f in '%OTA_FILES%'.Split(' ')) { if ($f -and -not (Test-Path $f)) { $manca=$true } }; if ($r -eq $l -and -not $manca) { exit 0 }; if ($l) { $vecchia=$l } else { $vecchia='nessuna' }; Write-Host ('       Nuova versione disponibile: ' + $r + ' (installata: ' + $vecchia + ')'); foreach ($f in '%OTA_FILES%'.Split(' ')) { if ($f) { try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 -Uri ($base + '/' + $f) -OutFile ($tmp + '\' + $f); if ($f -like '*.bat') { $p=(Resolve-Path ($tmp + '\' + $f)).Path; $t=[IO.File]::ReadAllText($p); $t=$t -replace '(?<!\r)\n', ([string][char]13 + [char]10); [IO.File]::WriteAllText($p, $t) } } catch { Write-Host ('       [ERRORE] Download di ' + $f + ' non riuscito.'); exit 3 } } }; exit 10"
+echo [OTA] Controllo aggiornamenti su GitHub...
+set "OTA_BAT=%~f0"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$t=[IO.File]::ReadAllText($env:OTA_BAT); $i=$t.LastIndexOf('#==OTA'+'PS==#'); Invoke-Expression $t.Substring($i+11)"
 set "OTA_ESITO=%errorlevel%"
-if "%OTA_ESITO%"=="0" echo        Programma gia' aggiornato.
-if "%OTA_ESITO%"=="2" echo        GitHub non raggiungibile o repository non trovato: uso la versione gia' presente.
-if "%OTA_ESITO%"=="3" echo        Aggiornamento non completato: uso la versione gia' presente.
-if not "%OTA_ESITO%"=="10" goto OTA_FINE
-if exist ".ota_tmp\sbobina.py" (
-    %PYCMD% -m py_compile ".ota_tmp\sbobina.py" >nul 2>&1
-    if errorlevel 1 (
-        echo        [ERRORE] La nuova versione di sbobina.py contiene errori: aggiornamento annullato.
-        goto OTA_FINE
-    )
-)
-for /f %%T in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss"') do set "OTA_TS=%%T"
-if not exist "backup_versioni" mkdir "backup_versioni"
-mkdir "backup_versioni\prima_OTA_%OTA_TS%" >nul 2>&1
-for %%F in (%OTA_FILES% versione.txt sbobina.pyc) do if exist "%%F" (
-    attrib -h "%%F" >nul 2>&1
-    copy /y "%%F" "backup_versioni\prima_OTA_%OTA_TS%\" >nul
-)
-for %%F in (%OTA_FILES%) do if /i not "%%F"=="avvio.bat" if exist ".ota_tmp\%%F" copy /y ".ota_tmp\%%F" "%%F" >nul
-copy /y ".ota_tmp\versione.txt" "versione.txt" >nul
-:: il vecchio sbobina.pyc avrebbe la precedenza sul nuovo sbobina.py: si toglie (la copia e' nel backup)
-echo %OTA_FILES% | find /i "sbobina.pyc" >nul || if exist ".ota_tmp\sbobina.py" if exist "sbobina.pyc" del /f /q "sbobina.pyc" >nul 2>&1
-echo        Aggiornato! La versione precedente e' in backup_versioni\prima_OTA_%OTA_TS%
-if exist ".ota_tmp\avvio.bat" copy /y ".ota_tmp\avvio.bat" "avvio_nuovo.tmp" >nul
+if "%OTA_ESITO%"=="0" echo        Programma gia' aggiornato all'ultima versione.
+if "%OTA_ESITO%"=="2" echo        GitHub non raggiungibile: uso la versione gia' presente.
+if "%OTA_ESITO%"=="3" echo        Uso la versione gia' presente.
 :OTA_FINE
 if exist ".ota_tmp" rmdir /s /q ".ota_tmp"
-attrib +h "versione.txt" >nul 2>&1
+attrib +h ".ota_stato.txt" >nul 2>&1
 attrib +h "backup_versioni" >nul 2>&1
 attrib +h "sbobina.py" >nul 2>&1
+attrib +h "sbobina.pyc" >nul 2>&1
 :: se e' arrivato un nuovo avvio.bat lo sostituisce e riparte (tutto su una riga: cmd la legge per intero prima di eseguirla)
 if exist "avvio_nuovo.tmp" ( echo        Riavvio con il nuovo avvio... & attrib -h "%~f0" >nul 2>&1 & move /y "avvio_nuovo.tmp" "%~f0" >nul & start "" /MAX cmd /c "%~f0" max & exit )
 
@@ -269,3 +251,126 @@ if exist "sbobina.pyc" (
 
 pause >nul
 goto :eof
+
+#==OTAPS==#
+# Aggiornamento automatico da GitHub (lanciato da avvio.bat, che non esegue mai queste righe da solo)
+# Uscite: 0 = tutto gia' aggiornato, 2 = GitHub non raggiungibile, 3 = aggiornamento annullato, 10 = aggiornato
+$ErrorActionPreference = 'Stop'
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
+$repo   = ($env:OTA_REPO.Trim() -replace '^https?://(www\.)?github\.com/', '' -replace '\.git$', '').Trim('/')
+$branch = $env:OTA_BRANCH
+$files  = @($env:OTA_FILES -split '\s+' | Where-Object { $_ })
+$py     = $env:PYCMD
+$stato  = '.ota_stato.txt'
+$tmp    = '.ota_tmp'
+
+function Get-BlobSha([string]$p) {
+    # stessa impronta che GitHub usa per i file (git blob SHA-1): se coincide il file e' identico
+    $b = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $p).Path)
+    $h = [Text.Encoding]::ASCII.GetBytes('blob ' + $b.Length + [char]0)
+    $s = [Security.Cryptography.SHA1]::Create()
+    [void]$s.TransformBlock($h, 0, $h.Length, $null, 0)
+    [void]$s.TransformFinalBlock($b, 0, $b.Length)
+    return (($s.Hash | ForEach-Object { $_.ToString('x2') }) -join '')
+}
+function Show-Nascosto([string]$p) {
+    if (Test-Path -LiteralPath $p) { (Get-Item -LiteralPath $p -Force).Attributes = 'Normal' }
+}
+
+# 1) elenco dei file pubblicati su GitHub, con la loro impronta
+try {
+    $lista = Invoke-RestMethod -UseBasicParsing -TimeoutSec 20 -Headers @{ 'User-Agent' = 'Sbobinatore-OTA' } `
+             -Uri ('https://api.github.com/repos/' + $repo + '/contents?ref=' + $branch)
+} catch { exit 2 }
+$remoti = @{}
+foreach ($x in $lista) { if ($x.type -eq 'file') { $remoti[$x.name.ToLower()] = $x } }
+
+# 2) cosa era stato installato l'ultima volta
+$installati = @{}
+if (Test-Path -LiteralPath $stato) {
+    foreach ($r in (Get-Content -LiteralPath $stato)) {
+        $p = $r -split ' ', 2
+        if ($p.Count -eq 2) { $installati[$p[0].ToLower()] = $p[1].Trim() }
+    }
+}
+
+# 3) confronto file per file: si scarica solo cio' che e' cambiato o manca
+$daAggiornare = @()
+$nuovoStato = @{}
+foreach ($f in $files) {
+    $r = $remoti[$f.ToLower()]
+    if (-not $r) { continue }      # file non presente su GitHub: si lascia stare quello locale
+    $nuovoStato[$f.ToLower()] = $r.sha
+    if (Test-Path -LiteralPath $f) {
+        if ($installati[$f.ToLower()] -eq $r.sha) { continue }
+        if ((Get-BlobSha $f) -eq $r.sha) { continue }
+    }
+    $daAggiornare += $r
+}
+if ($daAggiornare.Count -eq 0) {
+    Show-Nascosto $stato
+    ($nuovoStato.GetEnumerator() | ForEach-Object { $_.Key + ' ' + $_.Value }) | Set-Content -LiteralPath $stato -Encoding ASCII -Force
+    exit 0
+}
+
+# 4) download in una cartella temporanea e controllo che i file funzionino
+Write-Host ('       Novita'' su GitHub: ' + (($daAggiornare | ForEach-Object { $_.name }) -join ', '))
+if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
+New-Item -ItemType Directory $tmp | Out-Null
+foreach ($r in $daAggiornare) {
+    $dest = Join-Path $tmp $r.name
+    # scarica dall'API (sempre la versione appena pubblicata); se non va, dal link diretto
+    $ok = $false
+    try {
+        Invoke-WebRequest -UseBasicParsing -TimeoutSec 300 -Uri $r.url -OutFile $dest `
+            -Headers @{ 'User-Agent' = 'Sbobinatore-OTA'; 'Accept' = 'application/vnd.github.raw' }
+        $ok = ((Get-BlobSha $dest) -eq $r.sha)
+    } catch {}
+    if (-not $ok) {
+        try {
+            Invoke-WebRequest -UseBasicParsing -TimeoutSec 300 -Headers @{ 'User-Agent' = 'Sbobinatore-OTA' } -Uri $r.download_url -OutFile $dest
+            $ok = ((Get-BlobSha $dest) -eq $r.sha)
+        } catch {}
+    }
+    if (-not $ok) { Write-Host ('       [ERRORE] Download di ' + $r.name + ' non riuscito: riprovo al prossimo avvio.'); exit 3 }
+    $ErrorActionPreference = 'Continue'   # i messaggi di Python non devono fermare il controllo
+    if ($r.name -like '*.py') {
+        & $py -m py_compile $dest 2>$null
+        if ($LASTEXITCODE -ne 0) { Write-Host ('       [ERRORE] ' + $r.name + ' su GitHub contiene errori: aggiornamento annullato.'); exit 3 }
+    }
+    if ($r.name -like '*.pyc') {
+        & $py -c 'import importlib.util as u,sys; sys.exit(open(sys.argv[1],''rb'').read(4) != u.MAGIC_NUMBER)' $dest 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host ('       [ERRORE] ' + $r.name + ' su GitHub e'' compilato per una versione di Python diversa da quella di questo PC.')
+            Write-Host '       Aggiornamento annullato: resta la versione gia'' presente.'
+            exit 3
+        }
+    }
+    $ErrorActionPreference = 'Stop'
+    if ($r.name -like '*.bat') {
+        $t = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $dest).Path)
+        if ($t -notmatch "`r`n") { [IO.File]::WriteAllText((Resolve-Path -LiteralPath $dest).Path, ($t -replace "`n", "`r`n")) }
+    }
+}
+
+# 5) copia di sicurezza della versione attuale, poi installazione
+$ts  = Get-Date -Format 'yyyyMMdd_HHmmss'
+$bak = Join-Path 'backup_versioni' ('prima_OTA_' + $ts)
+New-Item -ItemType Directory $bak -Force | Out-Null
+foreach ($f in ($files + 'sbobina.pyc' + 'sbobina.py' | Select-Object -Unique)) {
+    if (Test-Path -LiteralPath $f) { Show-Nascosto $f; Copy-Item -LiteralPath $f -Destination $bak -Force }
+}
+foreach ($r in $daAggiornare) {
+    $src = Join-Path $tmp $r.name
+    if ($r.name -ieq 'avvio.bat') { Copy-Item -LiteralPath $src -Destination 'avvio_nuovo.tmp' -Force; continue }
+    Show-Nascosto $r.name
+    Copy-Item -LiteralPath $src -Destination $r.name -Force
+}
+# il programma parte da sbobina.pyc se esiste: se e' arrivato solo un nuovo sbobina.py, il vecchio .pyc va tolto (la copia e' nel backup)
+if (($daAggiornare | Where-Object { $_.name -ieq 'sbobina.py' }) -and -not $remoti['sbobina.pyc'] -and (Test-Path -LiteralPath 'sbobina.pyc')) {
+    Show-Nascosto 'sbobina.pyc'; Remove-Item -LiteralPath 'sbobina.pyc' -Force
+}
+Show-Nascosto $stato
+($nuovoStato.GetEnumerator() | ForEach-Object { $_.Key + ' ' + $_.Value }) | Set-Content -LiteralPath $stato -Encoding ASCII -Force
+Write-Host ('       Aggiornato! La versione precedente e'' in ' + $bak)
+exit 10
