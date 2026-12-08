@@ -4,11 +4,26 @@ set HF_HUB_DISABLE_SYMLINKS_WARNING=1
 
 :: TRUCCO: Riavvia se stesso a TUTTO SCHERMO se non lo e' gia'
 if /i "%~1"=="max" goto GIA_MASSIMIZZATO
+:: (v15) Con Windows Terminal (Windows 11 e chi l'ha installato) si apre con wt -F: schermo intero vero (F11 per uscire).
+:: "call" davanti al nome: funziona anche se il file si chiama per esempio "avvio (1).bat".
+:: (cartelle di rete \\server\... : Windows Terminal non le apre, si usa la finestra classica)
+set "CARTELLA_AVVIO=%~dp0"
+if "%CARTELLA_AVVIO:~0,2%"=="\\" goto APRI_CLASSICA
+where wt.exe >nul 2>&1 || goto APRI_CLASSICA
+start "" wt.exe -F -d "%~dp0." cmd /k call "%~nx0" max wt
+exit /b
+:APRI_CLASSICA
 :: cmd /k (non /c): se qualcosa va storto la finestra resta aperta e si legge l'errore, invece di chiudersi da sola.
 :: Le doppie virgolette ""..."" servono per le cartelle con spazi, parentesi o & nel nome.
 start "" /MAX cmd /k ""%~f0" max"
 exit /b
 :GIA_MASSIMIZZATO
+:: (v15) Windows 10: la "Modalita' modifica rapida" mette in PAUSA la finestra appena ci clicchi dentro (si sbloccava solo
+:: premendo un tasto, per esempio freccia destra). La spengo per questa finestra, cosi' non si blocca piu'.
+if not defined WT_SESSION powershell -NoProfile -Command "$d='[DllImport(\"kernel32.dll\")] public static extern System.IntPtr GetStdHandle(int n); [DllImport(\"kernel32.dll\")] public static extern bool GetConsoleMode(System.IntPtr h, out uint m); [DllImport(\"kernel32.dll\")] public static extern bool SetConsoleMode(System.IntPtr h, uint m);'; $k=Add-Type -MemberDefinition $d -Name Console -Namespace SbobinaModificaRapida -PassThru; $h=$k::GetStdHandle(-10); [uint32]$m=0; if ($k::GetConsoleMode($h, [ref]$m)) { [void]$k::SetConsoleMode($h, [uint32](($m -bor 0x80) -band 0xFFFFFFBF)) }" >nul 2>&1
+:: (v15) finestra classica (senza Windows Terminal): massimizzata e poi schermo intero con ALT+INVIO,
+:: ma solo se la finestra in primo piano e' proprio questa (cosi' il tasto non arriva mai a un altro programma)
+if /i not "%~2"=="wt" if not defined WT_SESSION powershell -NoProfile -Command "$s='[DllImport(\"kernel32.dll\")] public static extern System.IntPtr GetConsoleWindow(); [DllImport(\"user32.dll\")] public static extern System.IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(System.IntPtr h, int n);'; $w=Add-Type -MemberDefinition $s -Name Finestra -Namespace SbobinaV15 -PassThru; $h=$w::GetConsoleWindow(); [void]$w::ShowWindow($h, 3); Start-Sleep -Milliseconds 300; if ($w::GetForegroundWindow() -eq $h) { (New-Object -ComObject WScript.Shell).SendKeys('%%{ENTER}') }" >nul 2>&1
 
 :: pushd (non cd): funziona anche se la cartella e' su un disco di rete (\\server\...)
 pushd "%~dp0"
@@ -21,7 +36,7 @@ if /i "%~nx0"=="avvio_nuovo.bat" (
     attrib -h "%OTA_VECCHIO%" >nul 2>&1
     del /f /q "%OTA_VECCHIO%" >nul 2>&1
     copy /y "%~f0" "%OTA_VECCHIO%" >nul
-    start "" /MAX cmd /k ""%OTA_VECCHIO%" max"
+    start "" cmd /c ""%OTA_VECCHIO%""
     exit
 )
 :: (OTA) Se sono il nuovo avvio.bat appena installato: tolgo la copia temporanea
@@ -260,7 +275,7 @@ attrib +h "backup_versioni" >nul 2>&1
 attrib +h "sbobina.py" >nul 2>&1
 attrib +h "sbobina.pyc" >nul 2>&1
 :: se hai accettato il nuovo avvio.bat: si chiude questo, si apre quello nuovo, che poi cancella questo e ne prende il posto
-if exist "avvio_nuovo.bat" ( echo        Apro il nuovo avvio.bat... & set "OTA_VECCHIO=%~f0" & start "" /MAX cmd /k ""%~dp0avvio_nuovo.bat" max" & exit )
+if exist "avvio_nuovo.bat" ( echo        Apro il nuovo avvio.bat... & set "OTA_VECCHIO=%~f0" & start "" cmd /c ""%~dp0avvio_nuovo.bat"" & exit )
 
 echo [5/5] Controllo librerie IA e supporto GPU CUDA (potrebbe richiedere qualche minuto al primo avvio)...
 :: Verifica librerie base, versione av 14.x e presenza effettiva di CUDA per faster-whisper
@@ -403,6 +418,12 @@ function Get-DataPyc([string]$p) {
     if ($b.Length -lt 16 -or [BitConverter]::ToUInt32($b, 4) -ne 0) { return $null }
     return [DateTimeOffset]::FromUnixTimeSeconds([BitConverter]::ToUInt32($b, 8)).LocalDateTime
 }
+function Barra-Tempo([double]$resto, [double]$totale) {
+    # (v15) barra che si svuota col passare del tempo: [##########-----]
+    $n = 15
+    $pieni = [int][Math]::Round($n * [Math]::Max(0, [Math]::Min(1, $resto / [Math]::Max(0.1, $totale))))
+    return '[' + ([string][char]0x2588 * $pieni) + ([string][char]0x2591 * ($n - $pieni)) + ']'
+}
 function Wait-Scelta([int]$secondi, [string]$modo) {
     # downgrade: Ctrl+D entro $secondi -> 'si', altrimenti 'tempo'
     # upgrade:   Ctrl+Invio -> 'si', Ctrl+Canc (o Ctrl+Backspace) -> 'no'; aspetta senza limite
@@ -413,7 +434,8 @@ function Wait-Scelta([int]$secondi, [string]$modo) {
         while ($secondi -le 0 -or (Get-Date) -lt $fine) {
             if ($secondi -gt 0) {
                 $resto = [int][Math]::Ceiling(($fine - (Get-Date)).TotalSeconds)
-                if ($resto -ne $ultimo) { Write-Host -NoNewline ("`r       Tempo rimasto: " + $resto + 's  '); $ultimo = $resto }
+                $barra = Barra-Tempo (($fine - (Get-Date)).TotalSeconds) $secondi
+                if (($barra + $resto) -ne $ultimo) { Write-Host -NoNewline ("`r       " + $barra + ' Tempo rimasto: ' + $resto + 's  '); $ultimo = $barra + $resto }
             }
             if ([Console]::KeyAvailable) {
                 $k = [Console]::ReadKey($true)
@@ -433,6 +455,34 @@ function Wait-Scelta([int]$secondi, [string]$modo) {
         if ($secondi -gt 0) { Write-Host '' }
         return 'tempo'
     } catch { return 'no' }   # nessuna tastiera disponibile: non si cambia nulla
+}
+function Conferma-Scelta([string]$testo) {
+    # (v15) tasto sbagliato? 5 secondi per tornare alla domanda con ESC o BACKSPACE (INVIO conferma subito)
+    Write-Host ''
+    Write-Host ('       Hai scelto: ' + $testo + '.')
+    Write-Host '       Tasto sbagliato? Premi ESC o BACKSPACE per tornare alla domanda (INVIO = conferma subito).'
+    try {
+        while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
+        $fine = (Get-Date).AddSeconds(5)
+        $ultimo = -1
+        while ((Get-Date) -lt $fine) {
+            $resto = [int][Math]::Ceiling(($fine - (Get-Date)).TotalSeconds)
+            $barra = Barra-Tempo (($fine - (Get-Date)).TotalSeconds) 5
+            if (($barra + $resto) -ne $ultimo) { Write-Host -NoNewline ("`r       " + $barra + ' Confermo tra ' + $resto + 's  '); $ultimo = $barra + $resto }
+            if ([Console]::KeyAvailable) {
+                $k = [Console]::ReadKey($true)
+                if ($k.Key -eq [ConsoleKey]::Escape -or $k.Key -eq [ConsoleKey]::Backspace) {
+                    Write-Host ''
+                    Write-Host '       OK, torno alla domanda.'
+                    return $false
+                }
+                if ($k.Key -eq [ConsoleKey]::Enter) { break }
+            }
+            Start-Sleep -Milliseconds 50
+        }
+        Write-Host ("`r       Confermato." + (' ' * 40))
+        return $true
+    } catch { return $true }
 }
 
 # 1) elenco dei file pubblicati su GitHub, con la loro impronta
@@ -522,10 +572,13 @@ foreach ($r in $daAggiornare) {
 foreach ($r in @($daAggiornare)) {
     if ($r.name -ine 'avvio.bat' -or -not (Test-Path -LiteralPath $r.name)) { continue }
     $k = $r.name.ToLower()
-    Write-Host ''
-    Write-Host '       [!] Su GitHub c''e'' una nuova versione di avvio.bat (la finestra che controlla e installa gli aggiornamenti).'
-    Write-Host '       Vuoi aggiornarlo adesso? Premi S per si'', N per no.'
-    $scelta = Wait-Scelta 0 'sn'
+    do {
+        Write-Host ''
+        Write-Host '       [!] Su GitHub c''e'' una nuova versione di avvio.bat (la finestra che controlla e installa gli aggiornamenti).'
+        Write-Host '       Vuoi aggiornarlo adesso? Premi S per si'', N per no.'
+        $scelta = Wait-Scelta 0 'sn'
+        if ($scelta -eq 'si') { $testo = 'AGGIORNA avvio.bat' } else { $testo = 'TIENI l''avvio.bat attuale' }
+    } while (-not (Conferma-Scelta $testo))
     if ($scelta -eq 'si') {
         $ts  = Get-Date -Format 'yyyyMMdd_HHmmss'
         $bak = Join-Path 'backup_versioni' ('prima_OTA_' + $ts)
@@ -580,19 +633,24 @@ foreach ($r in @($daAggiornare)) {
     $dLoc = Get-DataPyc $r.name
     $dGit = Get-DataPyc (Join-Path $tmp $r.name)
     $fmt = 'dd/MM/yyyy HH:mm'
-    Write-Host ''
-    if ($dLoc -and $dGit -and $dLoc -gt $dGit) {
-        Write-Host ('       [!] Il tuo ' + $r.name + ' (' + $dLoc.ToString($fmt) + ') e'' PIU'' NUOVO di quello su GitHub (' + $dGit.ToString($fmt) + ').')
-        Write-Host '       Per fare il DOWNGRADE alla versione di GitHub premi CTRL + D entro 10 secondi.'
-        Write-Host '       Se non premi nulla resta la tua versione.'
-        $scelta = Wait-Scelta 10 'downgrade'
-        if ($scelta -ne 'si') { $nuovoStato['rifiutato:' + $k] = $r.sha }
-    } else {
-        if ($dLoc -and $dGit) { $info = ' (tuo: ' + $dLoc.ToString($fmt) + ', GitHub: ' + $dGit.ToString($fmt) + ')' } else { $info = '' }
-        Write-Host ('       [!] Su GitHub c''e'' un ' + $r.name + ' piu'' recente' + $info + '.')
-        Write-Host '       CTRL + INVIO = aggiorna        CTRL + CANC = tieni la versione attuale'
-        $scelta = Wait-Scelta 0 'upgrade'
-    }
+    do {
+        Write-Host ''
+        if ($dLoc -and $dGit -and $dLoc -gt $dGit) {
+            Write-Host ('       [!] Il tuo ' + $r.name + ' (' + $dLoc.ToString($fmt) + ') e'' PIU'' NUOVO di quello su GitHub (' + $dGit.ToString($fmt) + ').')
+            Write-Host '       Per fare il DOWNGRADE alla versione di GitHub premi CTRL + D entro 10 secondi.'
+            Write-Host '       Se non premi nulla resta la tua versione.'
+            $scelta = Wait-Scelta 10 'downgrade'
+            if ($scelta -ne 'si') { break }          # nessun tasto premuto: niente da confermare
+            $testo = 'DOWNGRADE alla versione di GitHub'
+        } else {
+            if ($dLoc -and $dGit) { $info = ' (tuo: ' + $dLoc.ToString($fmt) + ', GitHub: ' + $dGit.ToString($fmt) + ')' } else { $info = '' }
+            Write-Host ('       [!] Su GitHub c''e'' un ' + $r.name + ' piu'' recente' + $info + '.')
+            Write-Host '       CTRL + INVIO = aggiorna        CTRL + CANC = tieni la versione attuale'
+            $scelta = Wait-Scelta 0 'upgrade'
+            if ($scelta -eq 'si') { $testo = 'AGGIORNA il programma' } else { $testo = 'TIENI la versione attuale' }
+        }
+    } while (-not (Conferma-Scelta $testo))
+    if ($dLoc -and $dGit -and $dLoc -gt $dGit -and $scelta -ne 'si') { $nuovoStato['rifiutato:' + $k] = $r.sha }
     if ($scelta -eq 'si') {
         Write-Host '       OK, installo la versione di GitHub.'
     } else {
