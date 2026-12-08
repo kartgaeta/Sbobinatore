@@ -17,6 +17,8 @@ cd /d "%~dp0"
 set "OTA_REPO=https://github.com/kartgaeta/Sbobinatore.git"
 set "OTA_BRANCH=main"
 set "OTA_FILES=sbobina.pyc sbobina.py avvio.bat"
+:: Per sbobina.pyc: se manca viene scaricato e basta; se quello su GitHub e' piu' recente chiede
+:: CTRL+INVIO (aggiorna) / CTRL+CANC (no); se il tuo e' piu' recente propone il downgrade con CTRL+D entro 10 secondi.
 :: =========================================================================
 
 title Sbobina IA Launcher
@@ -276,6 +278,40 @@ function Get-BlobSha([string]$p) {
 function Show-Nascosto([string]$p) {
     if (Test-Path -LiteralPath $p) { (Get-Item -LiteralPath $p -Force).Attributes = 'Normal' }
 }
+function Get-DataPyc([string]$p) {
+    # data di compilazione scritta nell'intestazione del .pyc (byte 8-11); $null se il file non la contiene
+    $b = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $p).Path)
+    if ($b.Length -lt 16 -or [BitConverter]::ToUInt32($b, 4) -ne 0) { return $null }
+    return [DateTimeOffset]::FromUnixTimeSeconds([BitConverter]::ToUInt32($b, 8)).LocalDateTime
+}
+function Wait-Scelta([int]$secondi, [string]$modo) {
+    # downgrade: Ctrl+D entro $secondi -> 'si', altrimenti 'tempo'
+    # upgrade:   Ctrl+Invio -> 'si', Ctrl+Canc (o Ctrl+Backspace) -> 'no'; aspetta senza limite
+    try {
+        while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }   # ignora tasti premuti prima della domanda
+        $fine = (Get-Date).AddSeconds($secondi)
+        $ultimo = -1
+        while ($secondi -le 0 -or (Get-Date) -lt $fine) {
+            if ($secondi -gt 0) {
+                $resto = [int][Math]::Ceiling(($fine - (Get-Date)).TotalSeconds)
+                if ($resto -ne $ultimo) { Write-Host -NoNewline ("`r       Tempo rimasto: " + $resto + 's  '); $ultimo = $resto }
+            }
+            if ([Console]::KeyAvailable) {
+                $k = [Console]::ReadKey($true)
+                $ctrl = ($k.Modifiers -band [ConsoleModifiers]::Control) -ne 0
+                if ($modo -eq 'downgrade') {
+                    if (($ctrl -and $k.Key -eq [ConsoleKey]::D) -or $k.KeyChar -eq [char]4) { Write-Host ''; return 'si' }
+                } else {
+                    if (($ctrl -and $k.Key -eq [ConsoleKey]::Enter) -or $k.KeyChar -eq [char]10) { return 'si' }
+                    if (($ctrl -and ($k.Key -eq [ConsoleKey]::Delete -or $k.Key -eq [ConsoleKey]::Backspace)) -or $k.KeyChar -eq [char]127) { return 'no' }
+                }
+            }
+            Start-Sleep -Milliseconds 50
+        }
+        if ($secondi -gt 0) { Write-Host '' }
+        return 'tempo'
+    } catch { return 'no' }   # nessuna tastiera disponibile: non si cambia nulla
+}
 
 # 1) elenco dei file pubblicati su GitHub, con la loro impronta
 try {
@@ -300,10 +336,17 @@ $nuovoStato = @{}
 foreach ($f in $files) {
     $r = $remoti[$f.ToLower()]
     if (-not $r) { continue }      # file non presente su GitHub: si lascia stare quello locale
-    $nuovoStato[$f.ToLower()] = $r.sha
+    $k = $f.ToLower()
+    $nuovoStato[$k] = $r.sha
     if (Test-Path -LiteralPath $f) {
-        if ($installati[$f.ToLower()] -eq $r.sha) { continue }
+        if ($installati[$k] -eq $r.sha) { continue }
         if ((Get-BlobSha $f) -eq $r.sha) { continue }
+        # downgrade gia' rifiutato per questa stessa versione di GitHub: non si richiede ad ogni avvio
+        if ($installati['rifiutato:' + $k] -eq $r.sha) {
+            if ($installati[$k]) { $nuovoStato[$k] = $installati[$k] } else { $nuovoStato.Remove($k) }
+            $nuovoStato['rifiutato:' + $k] = $r.sha
+            continue
+        }
     }
     $daAggiornare += $r
 }
@@ -351,6 +394,40 @@ foreach ($r in $daAggiornare) {
         $t = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $dest).Path)
         if ($t -notmatch "`r`n") { [IO.File]::WriteAllText((Resolve-Path -LiteralPath $dest).Path, ($t -replace "`n", "`r`n")) }
     }
+}
+
+# 4b) sbobina.pyc gia' presente ma diverso da GitHub: si chiede se aggiornare o tornare indietro
+foreach ($r in @($daAggiornare)) {
+    if ($r.name -notlike '*.pyc' -or -not (Test-Path -LiteralPath $r.name)) { continue }   # se manca si scarica e basta
+    $k = $r.name.ToLower()
+    $dLoc = Get-DataPyc $r.name
+    $dGit = Get-DataPyc (Join-Path $tmp $r.name)
+    $fmt = 'dd/MM/yyyy HH:mm'
+    Write-Host ''
+    if ($dLoc -and $dGit -and $dLoc -gt $dGit) {
+        Write-Host ('       [!] Il tuo ' + $r.name + ' (' + $dLoc.ToString($fmt) + ') e'' PIU'' NUOVO di quello su GitHub (' + $dGit.ToString($fmt) + ').')
+        Write-Host '       Per fare il DOWNGRADE alla versione di GitHub premi CTRL + D entro 10 secondi.'
+        Write-Host '       Se non premi nulla resta la tua versione.'
+        $scelta = Wait-Scelta 10 'downgrade'
+        if ($scelta -ne 'si') { $nuovoStato['rifiutato:' + $k] = $r.sha }
+    } else {
+        if ($dLoc -and $dGit) { $info = ' (tuo: ' + $dLoc.ToString($fmt) + ', GitHub: ' + $dGit.ToString($fmt) + ')' } else { $info = '' }
+        Write-Host ('       [!] Su GitHub c''e'' un ' + $r.name + ' piu'' recente' + $info + '.')
+        Write-Host '       CTRL + INVIO = aggiorna        CTRL + CANC = tieni la versione attuale'
+        $scelta = Wait-Scelta 0 'upgrade'
+    }
+    if ($scelta -eq 'si') {
+        Write-Host '       OK, installo la versione di GitHub.'
+    } else {
+        Write-Host '       OK, resta la versione attuale.'
+        $daAggiornare = @($daAggiornare | Where-Object { $_.name -ne $r.name })
+        if ($installati[$k]) { $nuovoStato[$k] = $installati[$k] } else { $nuovoStato.Remove($k) }
+    }
+}
+if ($daAggiornare.Count -eq 0) {
+    Show-Nascosto $stato
+    ($nuovoStato.GetEnumerator() | ForEach-Object { $_.Key + ' ' + $_.Value }) | Set-Content -LiteralPath $stato -Encoding ASCII -Force
+    exit 0
 }
 
 # 5) copia di sicurezza della versione attuale, poi installazione
