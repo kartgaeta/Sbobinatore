@@ -9,6 +9,22 @@ if not "%1" == "max" (
 )
 
 cd /d "%~dp0"
+
+:: (OTA) Se sono la NUOVA versione appena scaricata: cancello il vecchio avvio.bat, prendo il suo posto e riparto da li'
+if /i "%~nx0"=="avvio_nuovo.bat" if not defined OTA_VECCHIO set "OTA_VECCHIO=%~dp0avvio.bat"
+if /i "%~nx0"=="avvio_nuovo.bat" (
+    echo        Installazione del nuovo avvio.bat...
+    timeout /t 2 /nobreak >nul
+    attrib -h "%OTA_VECCHIO%" >nul 2>&1
+    del /f /q "%OTA_VECCHIO%" >nul 2>&1
+    copy /y "%~f0" "%OTA_VECCHIO%" >nul
+    start "" /MAX cmd /c "%OTA_VECCHIO%" max
+    exit
+)
+:: (OTA) Se sono il nuovo avvio.bat appena installato: tolgo la copia temporanea
+if exist "avvio_nuovo.bat" del /f /q "avvio_nuovo.bat" >nul 2>&1
+if exist "avvio_nuovo.tmp" del /f /q "avvio_nuovo.tmp" >nul 2>&1
+
 :: ===================== AGGIORNAMENTO AUTOMATICO (OTA) =====================
 :: Repository GitHub PUBBLICO da cui arrivano gli aggiornamenti (va bene sia utente/nome sia il link completo).
 :: Ad ogni avvio confronta i file qui sotto con quelli su GitHub: se sono identici non scarica nulla,
@@ -208,8 +224,8 @@ attrib +h ".ota_stato.txt" >nul 2>&1
 attrib +h "backup_versioni" >nul 2>&1
 attrib +h "sbobina.py" >nul 2>&1
 attrib +h "sbobina.pyc" >nul 2>&1
-:: se e' arrivato un nuovo avvio.bat lo sostituisce e riparte (tutto su una riga: cmd la legge per intero prima di eseguirla)
-if exist "avvio_nuovo.tmp" ( echo        Riavvio con il nuovo avvio... & attrib -h "%~f0" >nul 2>&1 & move /y "avvio_nuovo.tmp" "%~f0" >nul & start "" /MAX cmd /c "%~f0" max & exit )
+:: se hai accettato il nuovo avvio.bat: si chiude questo, si apre quello nuovo, che poi cancella questo e ne prende il posto
+if exist "avvio_nuovo.bat" ( echo        Apro il nuovo avvio.bat... & set "OTA_VECCHIO=%~f0" & start "" /MAX cmd /c "%~dp0avvio_nuovo.bat" max & exit )
 
 echo [5/5] Controllo librerie IA e supporto GPU CUDA (potrebbe richiedere qualche minuto al primo avvio)...
 :: Verifica librerie base, versione av 14.x e presenza effettiva di CUDA per faster-whisper
@@ -229,6 +245,13 @@ if %errorlevel% neq 0 (
 )
 :: (v9) librerie opzionali: ricerca DuckDuckGo e OCR veloce delle pagine stampate
 %PYCMD% -c "import ddgs, pytesseract" >nul 2>&1 || %PYCMD% -m pip install -q ddgs pytesseract
+:: (v9) Tesseract OCR: se manca chiede se installarlo (se rispondi N non lo richiede piu')
+set "TESS_OK="
+where tesseract >nul 2>&1 && set "TESS_OK=1"
+if exist "%ProgramFiles%\Tesseract-OCR\tesseract.exe" set "TESS_OK=1"
+if exist "%ProgramFiles(x86)%\Tesseract-OCR\tesseract.exe" set "TESS_OK=1"
+if exist "%LOCALAPPDATA%\Programs\Tesseract-OCR\tesseract.exe" set "TESS_OK=1"
+if not defined TESS_OK if not exist ".tesseract_no" call :CHIEDI_TESSERACT
 
 :: Aggiunge al PATH le DLL CUDA/cuDNN installate via pip in site-packages\nvidia\*\bin
 for /f "delims=" %%P in ('%PYCMD% -c "import os, site; paths = [site.getusersitepackages()] + site.getsitepackages(); bins = [os.path.join(p, 'nvidia', sub, 'bin') for p in paths for sub in ('cublas', 'cudnn', 'cuda_runtime', 'cuda_nvrtc') if os.path.isdir(os.path.join(p, 'nvidia', sub, 'bin'))]; print(';'.join(dict.fromkeys(bins)))"') do set "NVIDIA_BINS=%%P"
@@ -252,6 +275,30 @@ if exist "sbobina.pyc" (
 )
 
 pause >nul
+goto :eof
+
+:CHIEDI_TESSERACT
+echo.
+echo [?] Tesseract OCR non e' installato.
+echo     Serve a leggere MOLTO piu' in fretta le pagine stampate dei PDF: senza, vanno tutte
+echo     all'IA Vision, che e' molto piu' lenta. E' gratuito e pesa circa 50 MB.
+choice /c SN /n /m "    Vuoi installarlo adesso? [S/N] "
+if errorlevel 2 goto TESSERACT_NO
+echo     Installazione di Tesseract OCR in corso (Windows potrebbe chiederti il permesso)...
+winget install -e --id UB-Mannheim.TesseractOCR --accept-package-agreements --accept-source-agreements
+if exist "%ProgramFiles%\Tesseract-OCR\tesseract.exe" goto TESSERACT_OK
+if exist "%ProgramFiles(x86)%\Tesseract-OCR\tesseract.exe" goto TESSERACT_OK
+echo     [ATTENZIONE] Installazione non riuscita: il programma funziona lo stesso, solo piu' lento sui PDF.
+echo     Te lo richiedero' al prossimo avvio.
+goto :eof
+:TESSERACT_OK
+echo     Tesseract installato: le pagine stampate ora vengono lette senza IA.
+goto :eof
+:TESSERACT_NO
+echo     OK, non lo installo e non te lo chiedero' piu'.
+echo     Se cambi idea cancella il file nascosto .tesseract_no in questa cartella.
+echo no> ".tesseract_no"
+attrib +h ".tesseract_no" >nul 2>&1
 goto :eof
 
 #==OTAPS==#
@@ -299,7 +346,10 @@ function Wait-Scelta([int]$secondi, [string]$modo) {
             if ([Console]::KeyAvailable) {
                 $k = [Console]::ReadKey($true)
                 $ctrl = ($k.Modifiers -band [ConsoleModifiers]::Control) -ne 0
-                if ($modo -eq 'downgrade') {
+                if ($modo -eq 'sn') {
+                    if ($k.KeyChar -eq 's' -or $k.KeyChar -eq 'S') { Write-Host 'S'; return 'si' }
+                    if ($k.KeyChar -eq 'n' -or $k.KeyChar -eq 'N') { Write-Host 'N'; return 'no' }
+                } elseif ($modo -eq 'downgrade') {
                     if (($ctrl -and $k.Key -eq [ConsoleKey]::D) -or $k.KeyChar -eq [char]4) { Write-Host ''; return 'si' }
                 } else {
                     if (($ctrl -and $k.Key -eq [ConsoleKey]::Enter) -or $k.KeyChar -eq [char]10) { return 'si' }
@@ -424,6 +474,23 @@ foreach ($r in @($daAggiornare)) {
         if ($installati[$k]) { $nuovoStato[$k] = $installati[$k] } else { $nuovoStato.Remove($k) }
     }
 }
+# 4c) nuovo avvio.bat su GitHub: si installa solo se l'utente dice di si'
+foreach ($r in @($daAggiornare)) {
+    if ($r.name -ine 'avvio.bat' -or -not (Test-Path -LiteralPath $r.name)) { continue }
+    $k = $r.name.ToLower()
+    Write-Host ''
+    Write-Host '       [!] Su GitHub c''e'' una nuova versione di avvio.bat.'
+    Write-Host '       Vuoi aggiornarlo adesso? Premi S per si'', N per no.'
+    $scelta = Wait-Scelta 0 'sn'
+    if ($scelta -eq 'si') {
+        Write-Host '       OK: lo scarico, chiudo questa finestra e riparto con quello nuovo.'
+    } else {
+        Write-Host '       OK, resta l''avvio.bat attuale (per questa versione non te lo richiedo).'
+        $daAggiornare = @($daAggiornare | Where-Object { $_.name -ne $r.name })
+        if ($installati[$k]) { $nuovoStato[$k] = $installati[$k] } else { $nuovoStato.Remove($k) }
+        $nuovoStato['rifiutato:' + $k] = $r.sha
+    }
+}
 if ($daAggiornare.Count -eq 0) {
     Show-Nascosto $stato
     ($nuovoStato.GetEnumerator() | ForEach-Object { $_.Key + ' ' + $_.Value }) | Set-Content -LiteralPath $stato -Encoding ASCII -Force
@@ -439,7 +506,7 @@ foreach ($f in ($files + 'sbobina.pyc' + 'sbobina.py' | Select-Object -Unique)) 
 }
 foreach ($r in $daAggiornare) {
     $src = Join-Path $tmp $r.name
-    if ($r.name -ieq 'avvio.bat') { Copy-Item -LiteralPath $src -Destination 'avvio_nuovo.tmp' -Force; continue }
+    if ($r.name -ieq 'avvio.bat') { Copy-Item -LiteralPath $src -Destination 'avvio_nuovo.bat' -Force; continue }
     Show-Nascosto $r.name
     Copy-Item -LiteralPath $src -Destination $r.name -Force
 }
