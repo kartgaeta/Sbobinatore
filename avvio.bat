@@ -363,7 +363,21 @@ function Get-InfoVersione([string]$p) {
     $info.novita = @($info.novita | Sort-Object v -Unique)
     return $info
 }
-function Testo-Versione($v) { if ($v) { return 'v' + $v.Major + '.' + $v.Minor } else { return 'versione precedente alla v14 (senza numero)' } }
+function Testo-Versione($v) { if ($v) { return 'v' + $v.Major + '.' + $v.Minor } else { return 'v13 o precedente' } }
+function Scrivi-A-Capo([string]$testo, [string]$rientro, [string]$rientroDopo) {
+    # (v15) va a capo tra una parola e l'altra, mai a meta' parola, e tiene il rientro anche sulle righe seguenti
+    $larg = 80
+    try { $larg = [Console]::WindowWidth } catch {}
+    if ($larg -lt 40) { $larg = 80 }
+    $max = $larg - 1
+    $riga = $rientro
+    foreach ($p in ($testo -split '\s+' | Where-Object { $_ })) {
+        if ($riga.Trim().Length -gt 0 -and ($riga.Length + 1 + $p.Length) -gt $max) { Write-Host $riga.TrimEnd(); $riga = $rientroDopo }
+        if ($riga.Trim().Length -gt 0) { $riga += ' ' }
+        $riga += $p
+    }
+    if ($riga.Trim().Length -gt 0) { Write-Host $riga.TrimEnd() }
+}
 function Get-InfoLocale {
     if (Test-Path -LiteralPath 'sbobina.pyc') { $i = Get-InfoVersione 'sbobina.pyc'; if ($i.versione) { return $i } }
     return (Get-InfoVersione 'sbobina.py')
@@ -465,7 +479,7 @@ if ($daAggiornare.Count -eq 0) {
 }
 
 # 4) download in una cartella temporanea e controllo che i file funzionino
-Write-Host ('       Novita'' su GitHub: ' + (($daAggiornare | ForEach-Object { $_.name }) -join ', '))
+Write-Host ('       File aggiornati su GitHub: ' + (($daAggiornare | ForEach-Object { $_.name }) -join ', '))
 if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
 New-Item -ItemType Directory $tmp | Out-Null
 foreach ($r in $daAggiornare) {
@@ -515,7 +529,13 @@ foreach ($r in @($daAggiornare)) {
     if (-not $locale.versione) { $nov = @($nuova.novita | Where-Object { $_.v -ge 14 }) }
     if ($nov.Count -gt 0) {
         Write-Host '       Novita'' e correzioni rispetto alla tua versione:'
-        foreach ($n in $nov) { Write-Host ('         v' + $n.v + ': ' + $n.testo) }
+        foreach ($n in $nov) {
+            Write-Host ('         v' + $n.v + ':')
+            # una frase per punto, ognuna a capo tra le parole
+            foreach ($f in ([regex]::Split($n.testo, '(?<=[.;])\s+(?=[A-Z])') | Where-Object { $_.Trim() })) {
+                Scrivi-A-Capo ('- ' + $f.Trim()) '           ' '             '
+            }
+        }
     } elseif ($locale.versione -and $nuova.versione -and $nuova.versione -lt $locale.versione) {
         Write-Host '       [!] La versione su GitHub e'' PIU'' VECCHIA della tua.'
     } else {
