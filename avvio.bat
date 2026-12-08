@@ -3,12 +3,15 @@
 set HF_HUB_DISABLE_SYMLINKS_WARNING=1
 
 :: TRUCCO: Riavvia se stesso a TUTTO SCHERMO se non lo e' gia'
-if not "%1" == "max" (
-    start /MAX cmd /c "%~f0" max
-    exit /b
-)
+if /i "%~1"=="max" goto GIA_MASSIMIZZATO
+:: cmd /k (non /c): se qualcosa va storto la finestra resta aperta e si legge l'errore, invece di chiudersi da sola.
+:: Le doppie virgolette ""..."" servono per le cartelle con spazi, parentesi o & nel nome.
+start "" /MAX cmd /k ""%~f0" max"
+exit /b
+:GIA_MASSIMIZZATO
 
-cd /d "%~dp0"
+:: pushd (non cd): funziona anche se la cartella e' su un disco di rete (\\server\...)
+pushd "%~dp0"
 
 :: (OTA) Se sono la NUOVA versione appena scaricata: cancello il vecchio avvio.bat, prendo il suo posto e riparto da li'
 if /i "%~nx0"=="avvio_nuovo.bat" if not defined OTA_VECCHIO set "OTA_VECCHIO=%~dp0avvio.bat"
@@ -18,7 +21,7 @@ if /i "%~nx0"=="avvio_nuovo.bat" (
     attrib -h "%OTA_VECCHIO%" >nul 2>&1
     del /f /q "%OTA_VECCHIO%" >nul 2>&1
     copy /y "%~f0" "%OTA_VECCHIO%" >nul
-    start "" /MAX cmd /c "%OTA_VECCHIO%" max
+    start "" /MAX cmd /k ""%OTA_VECCHIO%" max"
     exit
 )
 :: (OTA) Se sono il nuovo avvio.bat appena installato: tolgo la copia temporanea
@@ -101,7 +104,7 @@ if "%REF_NUOVA%"=="1" (
 
 echo [3/5] Controllo cartella VIDEO e file video esistenti...
 
-:: CONTROLLO PREVENTIVO: Se esiste già un file .mp4 o "Video_unito.mp4" nella cartella corrente, salta l'unione
+:: CONTROLLO PREVENTIVO: Se esiste gia' un file .mp4 o "Video_unito.mp4" nella cartella corrente, salta l'unione
 if exist "Video_unito.mp4" (
     echo        Trovato "Video_unito.mp4" esistente. Salto l'unione dei video.
     set "OUT=Video_unito.mp4"
@@ -162,8 +165,8 @@ echo.
 powershell -NoProfile -Command "$exts = @('.mp4','.mkv','.mov','.avi','.webm','.m4v','.wmv','.flv','.ts','.mpg','.mpeg'); $files = Get-ChildItem -Path 'VIDEO' -File | Where-Object { $exts -contains $_.Extension.ToLower() } | Sort-Object { [int]($_.BaseName -replace '\D','') }; $n = 0; $list = ''; foreach($f in $files){ $n++; $nuovo = '_v{0:D4}{1}' -f $n, $f.Extension; $list += \"file '$nuovo'`r`n\"; Copy-Item -LiteralPath $f.FullName -Destination (Join-Path 'VIDEO' $nuovo); Write-Host ('       {0} - \"{1}\"' -f $n, $f.Name) } Set-Content -Path 'VIDEO\_lista.txt' -Value $list -NoNewline -Encoding ascii"
 
 echo.
-        echo        Unione in corso con FFmpeg (modalità iper-sicura, ricodifica totale)...
-:: Modalità iper-sicura: ricodifica completa per azzerare qualsiasi disallineamento audio/video tra file diversi
+        echo        Unione in corso con FFmpeg (modalita' iper-sicura, ricodifica totale)...
+:: Modalita' iper-sicura: ricodifica completa per azzerare qualsiasi disallineamento audio/video tra file diversi
 ffmpeg -nostdin -y -hide_banner -loglevel info -stats -f concat -safe 0 -i "VIDEO\_lista.txt" -c:v libx264 -preset veryfast -crf 20 -fps_mode cfr -c:a aac -b:a 192k -ar 44100 "%OUT%"
 
 if %errorlevel% equ 0 if exist "%OUT%" goto UNITO_OK
@@ -194,19 +197,51 @@ timeout /t 3 >nul
 :FINE_VIDEO
 
 echo [4/5] Controllo installazione Python...
-set PYCMD=python
-python --version >nul 2>&1
-if %errorlevel% neq 0 (
-    set PYCMD=py
-    py --version >nul 2>&1
-    if %errorlevel% neq 0 (
-        echo.
-        echo [ATTENZIONE] Python non e' installato! Download in automatico...
-        winget install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements >nul
-        start /MAX cmd /c "%~f0" max
-        exit
-    )
-)
+set "PY_TENTATO="
+:CERCA_PYTHON
+set "PYCMD="
+python --version >nul 2>&1 && set "PYCMD=python"
+if not defined PYCMD py --version >nul 2>&1 && set "PYCMD=py"
+if defined PYCMD goto PYTHON_OK
+:: appena installato: la finestra non vede ancora il nuovo PATH, quindi si cerca nelle cartelle standard
+for %%V in (313 312 311 310) do if not defined PYCMD if exist "%LOCALAPPDATA%\Programs\Python\Python%%V\python.exe" set "PATH=%LOCALAPPDATA%\Programs\Python\Python%%V;%LOCALAPPDATA%\Programs\Python\Python%%V\Scripts;%PATH%" & set "PYCMD=python"
+for %%V in (313 312 311 310) do if not defined PYCMD if exist "%ProgramFiles%\Python%%V\python.exe" set "PATH=%ProgramFiles%\Python%%V;%ProgramFiles%\Python%%V\Scripts;%PATH%" & set "PYCMD=python"
+if defined PYCMD goto PYTHON_OK
+if defined PY_TENTATO goto PYTHON_FALLITO
+set "PY_TENTATO=1"
+echo.
+echo [ATTENZIONE] Python non e' installato: lo installo adesso (qualche minuto)...
+where winget >nul 2>&1 && winget install -e --id Python.Python.3.12 --scope user --accept-package-agreements --accept-source-agreements
+python --version >nul 2>&1 && goto CERCA_PYTHON
+if exist "%LOCALAPPDATA%\Programs\Python\Python312\python.exe" goto CERCA_PYTHON
+echo        winget non disponibile o non riuscito: scarico l'installatore ufficiale da python.org...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}; $f = Join-Path $env:TEMP 'python-installer.exe'; Invoke-WebRequest -UseBasicParsing -Uri 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' -OutFile $f; Start-Process -Wait -FilePath $f -ArgumentList '/quiet','InstallAllUsers=0','PrependPath=1','Include_launcher=1'"
+goto CERCA_PYTHON
+:PYTHON_FALLITO
+echo.
+echo ========================================================
+echo    [ERRORE] Non sono riuscito a installare Python da solo.
+echo    1) Scaricalo da https://www.python.org/downloads/
+echo    2) Durante l'installazione spunta "Add python.exe to PATH"
+echo    3) Riapri avvio.bat
+echo ========================================================
+pause
+exit
+:PYTHON_OK
+echo        Python trovato: %PYCMD%
+
+:: (v14) Git: installato se manca (serve per scaricare progetti da GitHub)
+where git >nul 2>&1 && goto GIT_OK
+if exist "%ProgramFiles%\Git\cmd\git.exe" set "PATH=%ProgramFiles%\Git\cmd;%PATH%" & goto GIT_OK
+echo        Git non trovato: lo installo (serve per scaricare progetti da GitHub)...
+where winget >nul 2>&1 || goto GIT_MANUALE
+winget install -e --id Git.Git --silent --accept-package-agreements --accept-source-agreements
+if exist "%ProgramFiles%\Git\cmd\git.exe" set "PATH=%ProgramFiles%\Git\cmd;%PATH%" & goto GIT_OK
+if exist "%LOCALAPPDATA%\Programs\Git\cmd\git.exe" set "PATH=%LOCALAPPDATA%\Programs\Git\cmd;%PATH%" & goto GIT_OK
+:GIT_MANUALE
+echo        [!] Git non installato in automatico: puoi scaricarlo da https://git-scm.com/download/win
+echo            Il programma funziona lo stesso (gli aggiornamenti usano PowerShell).
+:GIT_OK
 
 :: ===================== AGGIORNAMENTO AUTOMATICO (OTA) =====================
 :: Il codice PowerShell che fa il controllo e' in fondo a questo file, dopo la riga #==OTAPS==#
@@ -225,7 +260,7 @@ attrib +h "backup_versioni" >nul 2>&1
 attrib +h "sbobina.py" >nul 2>&1
 attrib +h "sbobina.pyc" >nul 2>&1
 :: se hai accettato il nuovo avvio.bat: si chiude questo, si apre quello nuovo, che poi cancella questo e ne prende il posto
-if exist "avvio_nuovo.bat" ( echo        Apro il nuovo avvio.bat... & set "OTA_VECCHIO=%~f0" & start "" /MAX cmd /c "%~dp0avvio_nuovo.bat" max & exit )
+if exist "avvio_nuovo.bat" ( echo        Apro il nuovo avvio.bat... & set "OTA_VECCHIO=%~f0" & start "" /MAX cmd /k ""%~dp0avvio_nuovo.bat" max" & exit )
 
 echo [5/5] Controllo librerie IA e supporto GPU CUDA (potrebbe richiedere qualche minuto al primo avvio)...
 :: Verifica librerie base, versione av 14.x e presenza effettiva di CUDA per faster-whisper
@@ -263,7 +298,7 @@ echo    AVVIO SBOBINA IA
 echo    By KartGaeta
 echo ========================================================
 echo.
-echo    [⏳] Caricamento motori IA in memoria (PyTorch, Whisper, Vision)...
+echo    [..] Caricamento motori IA in memoria (PyTorch, Whisper, Vision)...
 echo         L'operazione richiede dai 5 ai 15 secondi a seconda del PC.
 echo         Attendi l'avvio dell'interfaccia.
 echo.
@@ -275,7 +310,8 @@ if exist "sbobina.pyc" (
 )
 
 pause >nul
-goto :eof
+popd
+exit
 
 :CHIEDI_TESSERACT
 echo.
@@ -312,6 +348,28 @@ $files  = @($env:OTA_FILES -split '\s+' | Where-Object { $_ })
 $py     = $env:PYCMD
 $stato  = '.ota_stato.txt'
 $tmp    = '.ota_tmp'
+
+function Get-InfoVersione([string]$p) {
+    # (v14) versione e novita' scritte nel programma (righe SBOBINA_VERSIONE / SBOBINA_NOVITA, anche dentro il .pyc)
+    $info = @{ versione = $null; novita = @() }
+    if (-not (Test-Path -LiteralPath $p)) { return $info }
+    $t = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $p).Path))
+    $t = $t -replace '"\s*\r?\n\s*"', ''          # nel .py le righe lunghe sono spezzate su piu' righe
+    $v = [regex]::Matches($t, 'SBOBINA_VERSIONE=([0-9][0-9.]*)\|FINE') | ForEach-Object { [version]($_.Groups[1].Value + '.0') } | Sort-Object -Descending | Select-Object -First 1
+    if ($v) { $info.versione = $v }          # le versioni fino alla 13 non hanno il numero scritto
+    foreach ($m in [regex]::Matches($t, 'SBOBINA_NOVITA\|([0-9]+)\|(.*?)\|FINE')) {
+        $info.novita += [pscustomobject]@{ v = [int]$m.Groups[1].Value; testo = $m.Groups[2].Value }
+    }
+    $info.novita = @($info.novita | Sort-Object v -Unique)
+    return $info
+}
+function Testo-Versione($v) { if ($v) { return 'v' + $v.Major + '.' + $v.Minor } else { return 'versione precedente alla v14 (senza numero)' } }
+function Get-InfoLocale {
+    if (Test-Path -LiteralPath 'sbobina.pyc') { $i = Get-InfoVersione 'sbobina.pyc'; if ($i.versione) { return $i } }
+    return (Get-InfoVersione 'sbobina.py')
+}
+$locale = Get-InfoLocale
+Write-Host ('       Versione installata: ' + (Testo-Versione $locale.versione))
 
 function Get-BlobSha([string]$p) {
     # stessa impronta che GitHub usa per i file (git blob SHA-1): se coincide il file e' identico
@@ -443,6 +501,25 @@ foreach ($r in $daAggiornare) {
     if ($r.name -like '*.bat') {
         $t = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $dest).Path)
         if ($t -notmatch "`r`n") { [IO.File]::WriteAllText((Resolve-Path -LiteralPath $dest).Path, ($t -replace "`n", "`r`n")) }
+    }
+}
+
+# 4a) (v14) versione nuova e cosa cambia rispetto a quella installata
+foreach ($r in @($daAggiornare)) {
+    if ($r.name -notlike 'sbobina.py*') { continue }
+    $nuova = Get-InfoVersione (Join-Path $tmp $r.name)
+    Write-Host ''
+    Write-Host ('       ' + $r.name + ':  installata ' + (Testo-Versione $locale.versione) + '   ->   su GitHub ' + (Testo-Versione $nuova.versione))
+    $vLoc = 0; if ($locale.versione) { $vLoc = $locale.versione.Major }
+    $nov = @($nuova.novita | Where-Object { $_.v -gt $vLoc })
+    if (-not $locale.versione) { $nov = @($nuova.novita | Where-Object { $_.v -ge 14 }) }
+    if ($nov.Count -gt 0) {
+        Write-Host '       Novita'' e correzioni rispetto alla tua versione:'
+        foreach ($n in $nov) { Write-Host ('         v' + $n.v + ': ' + $n.testo) }
+    } elseif ($locale.versione -and $nuova.versione -and $nuova.versione -lt $locale.versione) {
+        Write-Host '       [!] La versione su GitHub e'' PIU'' VECCHIA della tua.'
+    } else {
+        Write-Host '       (nessuna descrizione delle novita'' per questa versione)'
     }
 }
 
