@@ -2,15 +2,16 @@
 :: Disabilita gli avvisi sui symlink di Hugging Face su Windows
 set HF_HUB_DISABLE_SYMLINKS_WARNING=1
 
-:: TRUCCO: Riavvia se stesso a TUTTO SCHERMO se non lo e' gia'
+:: TRUCCO: Riavvia se stesso a finestra INGRANDITA (massimizzata) se non lo e' gia'
 if /i "%~1"=="max" goto GIA_MASSIMIZZATO
-:: (v15) Con Windows Terminal (Windows 11 e chi l'ha installato) si apre con wt -F: schermo intero vero (F11 per uscire).
+:: (v17) Con Windows Terminal (Windows 11 e chi l'ha installato) si apre con wt -M: finestra ingrandita che tiene la barra
+::       in alto con i pulsanti riduci a icona / chiudi (prima era wt -F, schermo intero senza pulsanti).
 :: "call" davanti al nome: funziona anche se il file si chiama per esempio "avvio (1).bat".
 :: (cartelle di rete \\server\... : Windows Terminal non le apre, si usa la finestra classica)
 set "CARTELLA_AVVIO=%~dp0"
 if "%CARTELLA_AVVIO:~0,2%"=="\\" goto APRI_CLASSICA
 where wt.exe >nul 2>&1 || goto APRI_CLASSICA
-start "" wt.exe -F -d "%~dp0." cmd /k call "%~nx0" max wt
+start "" wt.exe -M -d "%~dp0." cmd /k call "%~nx0" max wt
 exit /b
 :APRI_CLASSICA
 :: cmd /k (non /c): se qualcosa va storto la finestra resta aperta e si legge l'errore, invece di chiudersi da sola.
@@ -21,9 +22,9 @@ exit /b
 :: (v15) Windows 10: la "Modalita' modifica rapida" mette in PAUSA la finestra appena ci clicchi dentro (si sbloccava solo
 :: premendo un tasto, per esempio freccia destra). La spengo per questa finestra, cosi' non si blocca piu'.
 if not defined WT_SESSION powershell -NoProfile -Command "$d='[DllImport(\"kernel32.dll\")] public static extern System.IntPtr GetStdHandle(int n); [DllImport(\"kernel32.dll\")] public static extern bool GetConsoleMode(System.IntPtr h, out uint m); [DllImport(\"kernel32.dll\")] public static extern bool SetConsoleMode(System.IntPtr h, uint m);'; $k=Add-Type -MemberDefinition $d -Name Console -Namespace SbobinaModificaRapida -PassThru; $h=$k::GetStdHandle(-10); [uint32]$m=0; if ($k::GetConsoleMode($h, [ref]$m)) { [void]$k::SetConsoleMode($h, [uint32](($m -bor 0x80) -band 0xFFFFFFBF)) }" >nul 2>&1
-:: (v15) finestra classica (senza Windows Terminal): massimizzata e poi schermo intero con ALT+INVIO,
-:: ma solo se la finestra in primo piano e' proprio questa (cosi' il tasto non arriva mai a un altro programma)
-if /i not "%~2"=="wt" if not defined WT_SESSION powershell -NoProfile -Command "$s='[DllImport(\"kernel32.dll\")] public static extern System.IntPtr GetConsoleWindow(); [DllImport(\"user32.dll\")] public static extern System.IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(System.IntPtr h, int n);'; $w=Add-Type -MemberDefinition $s -Name Finestra -Namespace SbobinaV15 -PassThru; $h=$w::GetConsoleWindow(); [void]$w::ShowWindow($h, 3); Start-Sleep -Milliseconds 300; if ($w::GetForegroundWindow() -eq $h) { (New-Object -ComObject WScript.Shell).SendKeys('%%{ENTER}') }" >nul 2>&1
+:: (v17) finestra classica (senza Windows Terminal): solo massimizzata, senza piu' ALT+INVIO, cosi' restano i pulsanti
+:: riduci a icona e chiudi (ALT+INVIO metteva lo schermo intero vero, che li toglie)
+if /i not "%~2"=="wt" if not defined WT_SESSION powershell -NoProfile -Command "$s='[DllImport(\"kernel32.dll\")] public static extern System.IntPtr GetConsoleWindow(); [DllImport(\"user32.dll\")] public static extern System.IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(System.IntPtr h, int n);'; $w=Add-Type -MemberDefinition $s -Name Finestra -Namespace SbobinaV15 -PassThru; $h=$w::GetConsoleWindow(); [void]$w::ShowWindow($h, 3)" >nul 2>&1
 
 :: pushd (non cd): funziona anche se la cartella e' su un disco di rete (\\server\...)
 pushd "%~dp0"
@@ -133,7 +134,7 @@ for %%f in (*.mp4) do (
 )
 
 :: Conta i video con ordinamento numerico corretto tramite PowerShell
-for /f "delims=" %%a in ('powershell -NoProfile -Command "$exts = @('.mp4','.mkv','.mov','.avi','.webm','.m4v','.wmv','.flv','.ts','.mpg','.mpeg'); $files = Get-ChildItem -Path 'VIDEO' -File | Where-Object { $exts -contains $_.Extension.ToLower() } | Sort-Object { [int]($_.BaseName -replace '\D','') }; Write-Output $files.Count"') do set "VIDEO_N=%%a"
+for /f "delims=" %%a in ('powershell -NoProfile -Command "$exts = @('.mp4','.mkv','.mov','.avi','.webm','.m4v','.wmv','.flv','.ts','.mpg','.mpeg'); $files = Get-ChildItem -Path 'VIDEO' -File | Where-Object { $exts -contains $_.Extension.ToLower() } | Sort-Object { [regex]::Replace($_.BaseName, '\d+', { param($m) $m.Value.PadLeft(30, '0') }) }, Name; Write-Output $files.Count"') do set "VIDEO_N=%%a"
 
 if "%VIDEO_N%"=="" set "VIDEO_N=0"
 if %VIDEO_N% equ 0 (
@@ -175,9 +176,11 @@ goto NOME_LIBERO
 :NOME_OK
 
 :: --- Preparazione: ordinamento naturale e copia temporanea sicura (senza perdere i nomi originali) ---
+:: (v29) ordine naturale: ogni numero nel nome conta come numero intero (1, 2, ... 10, 24), anche se nel nome
+::       ci sono altre cifre come la data. Prima si univano tutte le cifre in un numero troppo grande e l'ordine saltava.
 echo.
         echo        Preparazione sequenza video in corso...
-powershell -NoProfile -Command "$exts = @('.mp4','.mkv','.mov','.avi','.webm','.m4v','.wmv','.flv','.ts','.mpg','.mpeg'); $files = Get-ChildItem -Path 'VIDEO' -File | Where-Object { $exts -contains $_.Extension.ToLower() } | Sort-Object { [int]($_.BaseName -replace '\D','') }; $n = 0; $list = ''; foreach($f in $files){ $n++; $nuovo = '_v{0:D4}{1}' -f $n, $f.Extension; $list += \"file '$nuovo'`r`n\"; Copy-Item -LiteralPath $f.FullName -Destination (Join-Path 'VIDEO' $nuovo); Write-Host ('       {0} - \"{1}\"' -f $n, $f.Name) } Set-Content -Path 'VIDEO\_lista.txt' -Value $list -NoNewline -Encoding ascii"
+powershell -NoProfile -Command "$exts = @('.mp4','.mkv','.mov','.avi','.webm','.m4v','.wmv','.flv','.ts','.mpg','.mpeg'); $files = Get-ChildItem -Path 'VIDEO' -File | Where-Object { $exts -contains $_.Extension.ToLower() } | Sort-Object { [regex]::Replace($_.BaseName, '\d+', { param($m) $m.Value.PadLeft(30, '0') }) }, Name; $n = 0; $list = ''; foreach($f in $files){ $n++; $nuovo = '_v{0:D4}{1}' -f $n, $f.Extension; $list += \"file '$nuovo'`r`n\"; Copy-Item -LiteralPath $f.FullName -Destination (Join-Path 'VIDEO' $nuovo); Write-Host ('       {0} - \"{1}\"' -f $n, $f.Name) } Set-Content -Path 'VIDEO\_lista.txt' -Value $list -NoNewline -Encoding ascii"
 
 echo.
         echo        Unione in corso con FFmpeg (modalita' iper-sicura, ricodifica totale)...
@@ -354,6 +357,12 @@ goto :eof
 
 #==OTAPS==#
 # Aggiornamento automatico da GitHub (lanciato da avvio.bat, che non esegue mai queste righe da solo)
+# (v19) Versione e novita' di avvio.bat: le legge anche l'avvio.bat vecchio prima di aggiornarlo. Non cambiarne il formato;
+#       a ogni versione nuova di avvio.bat si alza il numero e si aggiunge una riga di novita' (testo senza accenti).
+# AVVIO_VERSIONE=29.0|FINE
+# AVVIO_NOVITA|17|La finestra si apre ingrandita ma tiene in alto i pulsanti riduci a icona e chiudi (prima lo schermo intero li toglieva).|FINE
+# AVVIO_NOVITA|19|Prima di aggiornare avvio.bat ti mostra cosa cambia, come gia' fa per il programma. Dopo un aggiornamento di avvio.bat le novita' te le mostra una volta sola, al primo avvio.|FINE
+# AVVIO_NOVITA|29|I video della cartella VIDEO si uniscono nell'ordine giusto (1, 2, 3 ... 10, 24) anche quando nel nome c'e' una data o altre cifre.|FINE
 # Uscite: 0 = tutto gia' aggiornato, 2 = GitHub non raggiungibile, 3 = aggiornamento annullato, 10 = aggiornato
 $ErrorActionPreference = 'Stop'
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
@@ -392,6 +401,39 @@ function Scrivi-A-Capo([string]$testo, [string]$rientro, [string]$rientroDopo) {
         $riga += $p
     }
     if ($riga.Trim().Length -gt 0) { Write-Host $riga.TrimEnd() }
+}
+function Get-InfoAvvio([string]$p) {
+    # (v19) versione e novita' di avvio.bat (righe AVVIO_VERSIONE e AVVIO_NOVITA in cima al codice PowerShell)
+    $info = @{ versione = $null; novita = @() }
+    if (-not $p -or -not (Test-Path -LiteralPath $p)) { return $info }
+    $t = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $p).Path)
+    $v = [regex]::Matches($t, 'AVVIO_VERSIONE=([0-9][0-9.]*)\|FINE') | ForEach-Object { [version]($_.Groups[1].Value + '.0') } | Sort-Object -Descending | Select-Object -First 1
+    if ($v) { $info.versione = $v }          # gli avvio.bat fino alla v17 non hanno il numero scritto
+    foreach ($m in [regex]::Matches($t, 'AVVIO_NOVITA\|([0-9]+)\|(.*?)\|FINE')) {
+        $info.novita += [pscustomobject]@{ v = [int]$m.Groups[1].Value; testo = $m.Groups[2].Value }
+    }
+    $info.novita = @($info.novita | Sort-Object v -Unique)
+    return $info
+}
+function Testo-Avvio($v) { if ($v) { return 'v' + $v.Major + '.' + $v.Minor } else { return 'versione precedente alla 19' } }
+function Scrivi-Novita($lista) {
+    # (v19) novita' a elenco puntato: una frase per punto, a capo tra le parole
+    foreach ($n in $lista) {
+        Write-Host ('         v' + $n.v + ':')
+        foreach ($f in ([regex]::Split($n.testo, '(?<=[.;])\s+(?=[A-Z])') | Where-Object { $_.Trim() })) {
+            Scrivi-A-Capo ('- ' + $f.Trim()) '           ' '             '
+        }
+    }
+}
+function Get-StatoOta {
+    $h = @{}
+    if (Test-Path -LiteralPath $stato) {
+        foreach ($r in (Get-Content -LiteralPath $stato)) {
+            $p = $r -split ' ', 2
+            if ($p.Count -eq 2) { $h[$p[0].ToLower()] = $p[1].Trim() }
+        }
+    }
+    return $h
 }
 function Get-InfoLocale {
     if (Test-Path -LiteralPath 'sbobina.pyc') { $i = Get-InfoVersione 'sbobina.pyc'; if ($i.versione) { return $i } }
@@ -485,6 +527,31 @@ function Conferma-Scelta([string]$testo) {
     } catch { return $true }
 }
 
+# 0) (v19) avvio.bat appena aggiornato: le sue novita' si mostrano una volta sola (anche se GitHub non risponde).
+#    Prima installazione (nessuno stato salvato): niente da mostrare, si segna solo la versione.
+$mioAvvio = Get-InfoAvvio $env:OTA_BAT
+if ($mioAvvio.versione) {
+    try {
+        $primaVolta = -not (Test-Path -LiteralPath $stato)
+        $st = Get-StatoOta
+        $visto = $null
+        try { if ($st['avvio_visto']) { $visto = [version]($st['avvio_visto'] + '.0') } } catch {}
+        if (-not $visto -or $visto -lt $mioAvvio.versione) {
+            $vVisto = 0; if ($visto) { $vVisto = $visto.Major }
+            $nov = @($mioAvvio.novita | Where-Object { $_.v -gt $vVisto })
+            if ($nov.Count -gt 0 -and -not $primaVolta) {
+                Write-Host ''
+                Write-Host ('       avvio.bat aggiornato alla ' + (Testo-Avvio $mioAvvio.versione) + '. Cosa cambia:')
+                Scrivi-Novita $nov
+                Write-Host ''
+            }
+            $st['avvio_visto'] = '' + $mioAvvio.versione.Major + '.' + $mioAvvio.versione.Minor
+            Show-Nascosto $stato
+            ($st.GetEnumerator() | ForEach-Object { $_.Key + ' ' + $_.Value }) | Set-Content -LiteralPath $stato -Encoding ASCII -Force
+        }
+    } catch {}
+}
+
 # 1) elenco dei file pubblicati su GitHub, con la loro impronta
 try {
     $lista = Invoke-RestMethod -UseBasicParsing -TimeoutSec 20 -Headers @{ 'User-Agent' = 'Sbobinatore-OTA' } `
@@ -505,6 +572,7 @@ if (Test-Path -LiteralPath $stato) {
 # 3) confronto file per file: si scarica solo cio' che e' cambiato o manca
 $daAggiornare = @()
 $nuovoStato = @{}
+if ($installati['avvio_visto']) { $nuovoStato['avvio_visto'] = $installati['avvio_visto'] }          # (v19)
 foreach ($f in $files) {
     $r = $remoti[$f.ToLower()]
     if (-not $r) { continue }      # file non presente su GitHub: si lascia stare quello locale
@@ -572,9 +640,29 @@ foreach ($r in $daAggiornare) {
 foreach ($r in @($daAggiornare)) {
     if ($r.name -ine 'avvio.bat' -or -not (Test-Path -LiteralPath $r.name)) { continue }
     $k = $r.name.ToLower()
+    # (v19) cosa cambia nel nuovo avvio.bat, a elenco puntato, come per il programma
+    $nuovoAvvio = Get-InfoAvvio (Join-Path $tmp $r.name)
+    $vMio = 0; if ($mioAvvio.versione) { $vMio = $mioAvvio.versione.Major }
+    $novA = @($nuovoAvvio.novita | Where-Object { $_.v -gt $vMio })
+    $piuVecchio = [bool]($mioAvvio.versione -and (-not $nuovoAvvio.versione -or $nuovoAvvio.versione -lt $mioAvvio.versione))
+    Write-Host ''
+    Write-Host ('       avvio.bat:  il tuo ' + (Testo-Avvio $mioAvvio.versione) + '   ->   su GitHub ' + (Testo-Avvio $nuovoAvvio.versione))
+    if ($novA.Count -gt 0) {
+        Write-Host '       Novita'' e correzioni rispetto al tuo avvio.bat:'
+        Scrivi-Novita $novA
+    } elseif ($piuVecchio) {
+        Write-Host '       [!] L''avvio.bat su GitHub e'' PIU'' VECCHIO del tuo: se lo prendi perdi le novita'' qui sotto.'
+        Scrivi-Novita @($mioAvvio.novita | Where-Object { -not $nuovoAvvio.versione -or $_.v -gt $nuovoAvvio.versione.Major })
+    } else {
+        Write-Host '       (nessuna descrizione delle novita'' per questa versione)'
+    }
     do {
         Write-Host ''
-        Write-Host '       [!] Su GitHub c''e'' una nuova versione di avvio.bat (la finestra che controlla e installa gli aggiornamenti).'
+        if ($piuVecchio) {
+            Write-Host '       [!] Su GitHub c''e'' un avvio.bat PIU'' VECCHIO del tuo (la finestra che controlla e installa gli aggiornamenti).'
+        } else {
+            Write-Host '       [!] Su GitHub c''e'' una nuova versione di avvio.bat (la finestra che controlla e installa gli aggiornamenti).'
+        }
         Write-Host '       Vuoi aggiornarlo adesso? Premi S per si'', N per no.'
         $scelta = Wait-Scelta 0 'sn'
         if ($scelta -eq 'si') { $testo = 'AGGIORNA avvio.bat' } else { $testo = 'TIENI l''avvio.bat attuale' }
@@ -590,6 +678,7 @@ foreach ($r in @($daAggiornare)) {
         foreach ($e in $installati.GetEnumerator()) { $solo[$e.Key] = $e.Value }
         $solo[$k] = $r.sha
         $solo.Remove('rifiutato:' + $k)
+        if ($nuovoAvvio.versione) { $solo['avvio_visto'] = '' + $nuovoAvvio.versione.Major + '.' + $nuovoAvvio.versione.Minor }          # (v19) gia' viste qui sopra
         Show-Nascosto $stato
         ($solo.GetEnumerator() | ForEach-Object { $_.Key + ' ' + $_.Value }) | Set-Content -LiteralPath $stato -Encoding ASCII -Force
         Write-Host '       OK: riparto con il nuovo avvio.bat, poi ti mostro le novita'' del programma.'
