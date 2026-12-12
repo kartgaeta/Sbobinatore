@@ -123,7 +123,76 @@ if "%REF_NUOVA%"=="1" (
     exit
 )
 
-echo [3/5] Controllo cartella VIDEO e file video esistenti...
+echo [3/5] Controllo installazione Python...
+set "PY_TENTATO="
+:CERCA_PYTHON
+set "PYCMD="
+python --version >nul 2>&1 && set "PYCMD=python"
+if not defined PYCMD py --version >nul 2>&1 && set "PYCMD=py"
+if defined PYCMD goto PYTHON_OK
+:: appena installato: la finestra non vede ancora il nuovo PATH, quindi si cerca nelle cartelle standard
+for %%V in (313 312 311 310) do if not defined PYCMD if exist "%LOCALAPPDATA%\Programs\Python\Python%%V\python.exe" set "PATH=%LOCALAPPDATA%\Programs\Python\Python%%V;%LOCALAPPDATA%\Programs\Python\Python%%V\Scripts;%PATH%" & set "PYCMD=python"
+for %%V in (313 312 311 310) do if not defined PYCMD if exist "%ProgramFiles%\Python%%V\python.exe" set "PATH=%ProgramFiles%\Python%%V;%ProgramFiles%\Python%%V\Scripts;%PATH%" & set "PYCMD=python"
+if defined PYCMD goto PYTHON_OK
+if defined PY_TENTATO goto PYTHON_FALLITO
+set "PY_TENTATO=1"
+echo.
+echo [ATTENZIONE] Python non e' installato: lo installo adesso (qualche minuto)...
+where winget >nul 2>&1 && winget install -e --id Python.Python.3.12 --scope user --accept-package-agreements --accept-source-agreements
+python --version >nul 2>&1 && goto CERCA_PYTHON
+if exist "%LOCALAPPDATA%\Programs\Python\Python312\python.exe" goto CERCA_PYTHON
+echo        winget non disponibile o non riuscito: scarico l'installatore ufficiale da python.org...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}; $f = Join-Path $env:TEMP 'python-installer.exe'; Invoke-WebRequest -UseBasicParsing -Uri 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' -OutFile $f; Start-Process -Wait -FilePath $f -ArgumentList '/quiet','InstallAllUsers=0','PrependPath=1','Include_launcher=1'"
+goto CERCA_PYTHON
+:PYTHON_FALLITO
+echo.
+echo ========================================================
+echo    [ERRORE] Non sono riuscito a installare Python da solo.
+echo    1) Scaricalo da https://www.python.org/downloads/
+echo    2) Durante l'installazione spunta "Add python.exe to PATH"
+echo    3) Riapri avvio.bat
+echo ========================================================
+pause
+exit
+:PYTHON_OK
+echo        Python trovato: %PYCMD%
+
+:: (v14) Git: installato se manca (serve per scaricare progetti da GitHub)
+where git >nul 2>&1 && goto GIT_OK
+if exist "%ProgramFiles%\Git\cmd\git.exe" set "PATH=%ProgramFiles%\Git\cmd;%PATH%" & goto GIT_OK
+echo        Git non trovato: lo installo (serve per scaricare progetti da GitHub)...
+where winget >nul 2>&1 || goto GIT_MANUALE
+winget install -e --id Git.Git --silent --accept-package-agreements --accept-source-agreements
+if exist "%ProgramFiles%\Git\cmd\git.exe" set "PATH=%ProgramFiles%\Git\cmd;%PATH%" & goto GIT_OK
+if exist "%LOCALAPPDATA%\Programs\Git\cmd\git.exe" set "PATH=%LOCALAPPDATA%\Programs\Git\cmd;%PATH%" & goto GIT_OK
+:GIT_MANUALE
+echo        [!] Git non installato in automatico: puoi scaricarlo da https://git-scm.com/download/win
+echo            Il programma funziona lo stesso (gli aggiornamenti usano PowerShell).
+:GIT_OK
+
+:: ===================== AGGIORNAMENTO AUTOMATICO (OTA) =====================
+:: Il codice PowerShell che fa il controllo e' in fondo a questo file, dopo la riga #==OTAPS==#
+if "%OTA_REPO%"=="" goto OTA_FINE
+echo [OTA] Controllo aggiornamenti su GitHub...
+set "OTA_BAT=%~f0"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$t=[IO.File]::ReadAllText($env:OTA_BAT); $i=$t.LastIndexOf('#==OTA'+'PS==#'); Invoke-Expression $t.Substring($i+11)"
+set "OTA_ESITO=%errorlevel%"
+if "%OTA_ESITO%"=="0" echo        Programma gia' aggiornato all'ultima versione.
+if "%OTA_ESITO%"=="2" echo        GitHub non raggiungibile: uso la versione gia' presente.
+if "%OTA_ESITO%"=="3" echo        Uso la versione gia' presente.
+:OTA_FINE
+if exist ".ota_tmp" rmdir /s /q ".ota_tmp"
+attrib +h ".ota_stato.txt" >nul 2>&1
+attrib +h "backup_versioni" >nul 2>&1
+attrib +h "sbobina.py" >nul 2>&1
+attrib +h "sbobina.pyc" >nul 2>&1
+:: se hai accettato il nuovo avvio.bat: si chiude questo, si apre quello nuovo, che poi cancella questo e ne prende il posto
+if exist "avvio_nuovo.bat" ( echo        Apro il nuovo avvio.bat... & set "OTA_VECCHIO=%~f0" & start "" cmd /c ""%~dp0avvio_nuovo.bat"" & exit )
+
+:: (v37) L'unione dei video si fa DOPO il controllo degli aggiornamenti: se c'e' un avvio.bat nuovo si installa
+::       e riparte prima di unire, cosi' l'unione usa sempre le regole nuove (prima l'avvio.bat vecchio univa
+::       i video e solo dopo si aggiornava).
+echo [4/5] Controllo cartella VIDEO e file video esistenti...
 
 :: CONTROLLO PREVENTIVO: Se esiste gia' un file .mp4 o "Video_unito.mp4" nella cartella corrente, salta l'unione
 if exist "Video_unito.mp4" (
@@ -267,72 +336,6 @@ echo.
 timeout /t 3 >nul
 :FINE_VIDEO
 
-echo [4/5] Controllo installazione Python...
-set "PY_TENTATO="
-:CERCA_PYTHON
-set "PYCMD="
-python --version >nul 2>&1 && set "PYCMD=python"
-if not defined PYCMD py --version >nul 2>&1 && set "PYCMD=py"
-if defined PYCMD goto PYTHON_OK
-:: appena installato: la finestra non vede ancora il nuovo PATH, quindi si cerca nelle cartelle standard
-for %%V in (313 312 311 310) do if not defined PYCMD if exist "%LOCALAPPDATA%\Programs\Python\Python%%V\python.exe" set "PATH=%LOCALAPPDATA%\Programs\Python\Python%%V;%LOCALAPPDATA%\Programs\Python\Python%%V\Scripts;%PATH%" & set "PYCMD=python"
-for %%V in (313 312 311 310) do if not defined PYCMD if exist "%ProgramFiles%\Python%%V\python.exe" set "PATH=%ProgramFiles%\Python%%V;%ProgramFiles%\Python%%V\Scripts;%PATH%" & set "PYCMD=python"
-if defined PYCMD goto PYTHON_OK
-if defined PY_TENTATO goto PYTHON_FALLITO
-set "PY_TENTATO=1"
-echo.
-echo [ATTENZIONE] Python non e' installato: lo installo adesso (qualche minuto)...
-where winget >nul 2>&1 && winget install -e --id Python.Python.3.12 --scope user --accept-package-agreements --accept-source-agreements
-python --version >nul 2>&1 && goto CERCA_PYTHON
-if exist "%LOCALAPPDATA%\Programs\Python\Python312\python.exe" goto CERCA_PYTHON
-echo        winget non disponibile o non riuscito: scarico l'installatore ufficiale da python.org...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}; $f = Join-Path $env:TEMP 'python-installer.exe'; Invoke-WebRequest -UseBasicParsing -Uri 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' -OutFile $f; Start-Process -Wait -FilePath $f -ArgumentList '/quiet','InstallAllUsers=0','PrependPath=1','Include_launcher=1'"
-goto CERCA_PYTHON
-:PYTHON_FALLITO
-echo.
-echo ========================================================
-echo    [ERRORE] Non sono riuscito a installare Python da solo.
-echo    1) Scaricalo da https://www.python.org/downloads/
-echo    2) Durante l'installazione spunta "Add python.exe to PATH"
-echo    3) Riapri avvio.bat
-echo ========================================================
-pause
-exit
-:PYTHON_OK
-echo        Python trovato: %PYCMD%
-
-:: (v14) Git: installato se manca (serve per scaricare progetti da GitHub)
-where git >nul 2>&1 && goto GIT_OK
-if exist "%ProgramFiles%\Git\cmd\git.exe" set "PATH=%ProgramFiles%\Git\cmd;%PATH%" & goto GIT_OK
-echo        Git non trovato: lo installo (serve per scaricare progetti da GitHub)...
-where winget >nul 2>&1 || goto GIT_MANUALE
-winget install -e --id Git.Git --silent --accept-package-agreements --accept-source-agreements
-if exist "%ProgramFiles%\Git\cmd\git.exe" set "PATH=%ProgramFiles%\Git\cmd;%PATH%" & goto GIT_OK
-if exist "%LOCALAPPDATA%\Programs\Git\cmd\git.exe" set "PATH=%LOCALAPPDATA%\Programs\Git\cmd;%PATH%" & goto GIT_OK
-:GIT_MANUALE
-echo        [!] Git non installato in automatico: puoi scaricarlo da https://git-scm.com/download/win
-echo            Il programma funziona lo stesso (gli aggiornamenti usano PowerShell).
-:GIT_OK
-
-:: ===================== AGGIORNAMENTO AUTOMATICO (OTA) =====================
-:: Il codice PowerShell che fa il controllo e' in fondo a questo file, dopo la riga #==OTAPS==#
-if "%OTA_REPO%"=="" goto OTA_FINE
-echo [OTA] Controllo aggiornamenti su GitHub...
-set "OTA_BAT=%~f0"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$t=[IO.File]::ReadAllText($env:OTA_BAT); $i=$t.LastIndexOf('#==OTA'+'PS==#'); Invoke-Expression $t.Substring($i+11)"
-set "OTA_ESITO=%errorlevel%"
-if "%OTA_ESITO%"=="0" echo        Programma gia' aggiornato all'ultima versione.
-if "%OTA_ESITO%"=="2" echo        GitHub non raggiungibile: uso la versione gia' presente.
-if "%OTA_ESITO%"=="3" echo        Uso la versione gia' presente.
-:OTA_FINE
-if exist ".ota_tmp" rmdir /s /q ".ota_tmp"
-attrib +h ".ota_stato.txt" >nul 2>&1
-attrib +h "backup_versioni" >nul 2>&1
-attrib +h "sbobina.py" >nul 2>&1
-attrib +h "sbobina.pyc" >nul 2>&1
-:: se hai accettato il nuovo avvio.bat: si chiude questo, si apre quello nuovo, che poi cancella questo e ne prende il posto
-if exist "avvio_nuovo.bat" ( echo        Apro il nuovo avvio.bat... & set "OTA_VECCHIO=%~f0" & start "" cmd /c ""%~dp0avvio_nuovo.bat"" & exit )
-
 echo [5/5] Controllo librerie IA e supporto GPU CUDA (potrebbe richiedere qualche minuto al primo avvio)...
 :: Verifica librerie base, versione av 14.x e presenza effettiva di CUDA per faster-whisper
 %PYCMD% -c "import av, faster_whisper, questionary, scenedetect, pymupdf, litellm, cv2, psutil, pdfplumber, pypdf, ctranslate2; assert av.__version__.startswith('14.'); assert ctranslate2.get_cuda_device_count() > 0" >nul 2>&1
@@ -412,12 +415,13 @@ goto :eof
 # Aggiornamento automatico da GitHub (lanciato da avvio.bat, che non esegue mai queste righe da solo)
 # (v19) Versione e novita' di avvio.bat: le legge anche l'avvio.bat vecchio prima di aggiornarlo. Non cambiarne il formato;
 #       a ogni versione nuova di avvio.bat si alza il numero e si aggiunge una riga di novita' (testo senza accenti).
-# AVVIO_VERSIONE=36.0|FINE
+# AVVIO_VERSIONE=37.0|FINE
 # AVVIO_NOVITA|17|La finestra si apre ingrandita ma tiene in alto i pulsanti riduci a icona e chiudi (prima lo schermo intero li toglieva).|FINE
 # AVVIO_NOVITA|19|Prima di aggiornare avvio.bat ti mostra cosa cambia, come gia' fa per il programma. Dopo un aggiornamento di avvio.bat le novita' te le mostra una volta sola, al primo avvio.|FINE
 # AVVIO_NOVITA|29|I video della cartella VIDEO si uniscono nell'ordine giusto (1, 2, 3 ... 10, 24) anche quando nel nome c'e' una data o altre cifre.|FINE
 # AVVIO_NOVITA|30|Unione dei video piu' veloce: su CPU Intel usa Quick Sync, altrimenti la GPU NVIDIA (NVENC), altrimenti la CPU; se l'acceleratore non va si rifa' da sola con la CPU.|FINE
 # AVVIO_NOVITA|36|L'unione dei video parte solo con esattamente 6 video nella cartella VIDEO: con un numero diverso AVVIO si ferma, ti dice quanti e quali video ha trovato e non tocca nessun file.|FINE
+# AVVIO_NOVITA|37|Prima controlla gli aggiornamenti e solo dopo unisce i video: se arriva un avvio.bat nuovo, l'unione usa gia' le regole nuove (prima univa con quelle vecchie e si aggiornava dopo).|FINE
 # Uscite: 0 = tutto gia' aggiornato, 2 = GitHub non raggiungibile, 3 = aggiornamento annullato, 10 = aggiornato
 $ErrorActionPreference = 'Stop'
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
