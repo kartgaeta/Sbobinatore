@@ -103,13 +103,18 @@ attrib +h "sbobina.pyc" >nul 2>&1
 attrib +h "sbobina.py" >nul 2>&1
 attrib +h "Sbobinatore.exe" >nul 2>&1
 
+:: (v36) L'unione dei video parte SOLO se nella cartella VIDEO ci sono esattamente questi video.
+::       Con un numero diverso AVVIO si ferma, dice quanti e quali video ha trovato e non tocca nessun file.
+set "VIDEO_RICHIESTI=6"
+
 :: FERMA SE E' IL PRIMO AVVIO
 if "%REF_NUOVA%"=="1" (
     echo.
     echo ========================================================
     echo    Reference creato e programma pronto!
     echo    Inserisci i tuoi pdf di riferimento nella cartella. 
-    echo    Se hai piu' video da unire, mettili nella cartella VIDEO.
+    echo    Se hai video da unire, mettine ESATTAMENTE %VIDEO_RICHIESTI% nella
+    echo    cartella VIDEO: con un numero diverso l'unione non parte.
     echo    Premi INVIO per chiudere. Alla prossima apertura 
     echo    di AVVIO si avviera' direttamente il programma.
     echo ========================================================
@@ -134,14 +139,36 @@ for %%f in (*.mp4) do (
 )
 
 :: Conta i video con ordinamento numerico corretto tramite PowerShell
-for /f "delims=" %%a in ('powershell -NoProfile -Command "$exts = @('.mp4','.mkv','.mov','.avi','.webm','.m4v','.wmv','.flv','.ts','.mpg','.mpeg'); $files = Get-ChildItem -Path 'VIDEO' -File | Where-Object { $exts -contains $_.Extension.ToLower() } | Sort-Object { [regex]::Replace($_.BaseName, '\d+', { param($m) $m.Value.PadLeft(30, '0') }) }, Name; Write-Output $files.Count"') do set "VIDEO_N=%%a"
+for /f "delims=" %%a in ('powershell -NoProfile -Command "$exts = @('.mp4','.mkv','.mov','.avi','.webm','.m4v','.wmv','.flv','.ts','.mpg','.mpeg'); $files = Get-ChildItem -Path 'VIDEO' -File | Where-Object { ($exts -contains $_.Extension.ToLower()) -and ($_.BaseName -notlike '_v[0-9][0-9][0-9][0-9]') } | Sort-Object { [regex]::Replace($_.BaseName, '\d+', { param($m) $m.Value.PadLeft(30, '0') }) }, Name; Write-Output $files.Count"') do set "VIDEO_N=%%a"
 
 if "%VIDEO_N%"=="" set "VIDEO_N=0"
 if %VIDEO_N% equ 0 (
         echo        Nessun video da unire.
         goto FINE_VIDEO
 )
+if %VIDEO_N% equ %VIDEO_RICHIESTI% goto VIDEO_NUMERO_OK
 
+:: (v36) Numero di video sbagliato: si ferma qui, senza unire e senza toccare nessun file
+set /a VIDEO_MANCANO=VIDEO_RICHIESTI-VIDEO_N
+set /a VIDEO_TROPPI=VIDEO_N-VIDEO_RICHIESTI
+echo.
+echo ========================================================
+echo    [ATTENZIONE] Nella cartella VIDEO ci sono %VIDEO_N% video.
+echo    L'unione parte SOLO con esattamente %VIDEO_RICHIESTI% video.
+echo ========================================================
+echo.
+echo        Video trovati nella cartella VIDEO, nell'ordine in cui verrebbero uniti:
+powershell -NoProfile -Command "$exts = @('.mp4','.mkv','.mov','.avi','.webm','.m4v','.wmv','.flv','.ts','.mpg','.mpeg'); $files = Get-ChildItem -Path 'VIDEO' -File | Where-Object { ($exts -contains $_.Extension.ToLower()) -and ($_.BaseName -notlike '_v[0-9][0-9][0-9][0-9]') } | Sort-Object { [regex]::Replace($_.BaseName, '\d+', { param($m) $m.Value.PadLeft(30, '0') }) }, Name; $n = 0; foreach($f in $files){ $n++; Write-Host ('         {0} - {1}' -f $n, $f.Name) }; $altri = @(Get-ChildItem -Path 'VIDEO' -File | Where-Object { -not ($exts -contains $_.Extension.ToLower()) -and ($_.Name -ne '_lista.txt') }); if ($altri.Count -gt 0) { Write-Host ''; Write-Host '       File ignorati, non sono video riconosciuti:'; foreach($a in $altri){ Write-Host ('         ' + $a.Name) } }"
+echo.
+if %VIDEO_N% lss %VIDEO_RICHIESTI% echo        Ne devi aggiungere %VIDEO_MANCANO%, poi riapri AVVIO.
+if %VIDEO_N% gtr %VIDEO_RICHIESTI% echo        Ne devi togliere %VIDEO_TROPPI%, poi riapri AVVIO.
+echo        Se hai un solo video .mp4 gia' pronto, mettilo accanto ad avvio.bat e non nella cartella VIDEO.
+echo        Non ho unito niente e non ho toccato nessun file.
+echo.
+pause
+exit
+
+:VIDEO_NUMERO_OK
         echo        Trovati %VIDEO_N% video da unire.
 
 :: --- Controllo FFmpeg (lo installa da solo se manca) ---
@@ -180,14 +207,40 @@ goto NOME_LIBERO
 ::       ci sono altre cifre come la data. Prima si univano tutte le cifre in un numero troppo grande e l'ordine saltava.
 echo.
         echo        Preparazione sequenza video in corso...
-powershell -NoProfile -Command "$exts = @('.mp4','.mkv','.mov','.avi','.webm','.m4v','.wmv','.flv','.ts','.mpg','.mpeg'); $files = Get-ChildItem -Path 'VIDEO' -File | Where-Object { $exts -contains $_.Extension.ToLower() } | Sort-Object { [regex]::Replace($_.BaseName, '\d+', { param($m) $m.Value.PadLeft(30, '0') }) }, Name; $n = 0; $list = ''; foreach($f in $files){ $n++; $nuovo = '_v{0:D4}{1}' -f $n, $f.Extension; $list += \"file '$nuovo'`r`n\"; Copy-Item -LiteralPath $f.FullName -Destination (Join-Path 'VIDEO' $nuovo); Write-Host ('       {0} - \"{1}\"' -f $n, $f.Name) } Set-Content -Path 'VIDEO\_lista.txt' -Value $list -NoNewline -Encoding ascii"
+powershell -NoProfile -Command "$exts = @('.mp4','.mkv','.mov','.avi','.webm','.m4v','.wmv','.flv','.ts','.mpg','.mpeg'); $files = Get-ChildItem -Path 'VIDEO' -File | Where-Object { ($exts -contains $_.Extension.ToLower()) -and ($_.BaseName -notlike '_v[0-9][0-9][0-9][0-9]') } | Sort-Object { [regex]::Replace($_.BaseName, '\d+', { param($m) $m.Value.PadLeft(30, '0') }) }, Name; $n = 0; $list = ''; foreach($f in $files){ $n++; $nuovo = '_v{0:D4}{1}' -f $n, $f.Extension; $list += \"file '$nuovo'`r`n\"; Copy-Item -LiteralPath $f.FullName -Destination (Join-Path 'VIDEO' $nuovo); Write-Host ('       {0} - \"{1}\"' -f $n, $f.Name) } Set-Content -Path 'VIDEO\_lista.txt' -Value $list -NoNewline -Encoding ascii"
+
+:: (v29.1) Codifica accelerata: CPU Intel -> Quick Sync (QSV); altrimenti GPU NVIDIA -> NVENC; altrimenti CPU (libx264).
+::        Ogni scelta viene prima provata su 1 secondo di video finto: se il driver non la supporta si passa alla successiva.
+::        Se l'unione vera con l'acceleratore fallisce, si rifa' da sola con la CPU.
+set "VENC=-c:v libx264 -preset veryfast -crf 20"
+set "VENC_NOME=CPU (libx264)"
+echo %PROCESSOR_IDENTIFIER% | find /i "Intel" >nul 2>&1
+if errorlevel 1 goto PROVA_NVENC
+ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i color=c=black:s=640x360:r=25:d=1 -c:v h264_qsv -preset veryfast -global_quality 20 -pix_fmt nv12 -f null - >nul 2>&1
+if errorlevel 1 goto PROVA_NVENC
+set "VENC=-c:v h264_qsv -preset veryfast -global_quality 20 -pix_fmt nv12"
+set "VENC_NOME=Intel Quick Sync (QSV)"
+goto VENC_SCELTO
+:PROVA_NVENC
+ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i color=c=black:s=640x360:r=25:d=1 -c:v h264_nvenc -preset p4 -rc vbr -cq 20 -b:v 0 -pix_fmt yuv420p -f null - >nul 2>&1
+if errorlevel 1 goto VENC_SCELTO
+set "VENC=-c:v h264_nvenc -preset p4 -rc vbr -cq 20 -b:v 0 -pix_fmt yuv420p"
+set "VENC_NOME=GPU NVIDIA (NVENC)"
+:VENC_SCELTO
 
 echo.
-        echo        Unione in corso con FFmpeg (modalita' iper-sicura, ricodifica totale)...
+        echo        Unione in corso con FFmpeg (ricodifica totale, codifica: %VENC_NOME%)...
 :: Modalita' iper-sicura: ricodifica completa per azzerare qualsiasi disallineamento audio/video tra file diversi
-ffmpeg -nostdin -y -hide_banner -loglevel info -stats -f concat -safe 0 -i "VIDEO\_lista.txt" -c:v libx264 -preset veryfast -crf 20 -fps_mode cfr -c:a aac -b:a 192k -ar 44100 "%OUT%"
+ffmpeg -nostdin -y -hide_banner -loglevel info -stats -f concat -safe 0 -i "VIDEO\_lista.txt" %VENC% -fps_mode cfr -c:a aac -b:a 192k -ar 44100 "%OUT%"
 
 if %errorlevel% equ 0 if exist "%OUT%" goto UNITO_OK
+if "%VENC_NOME%"=="CPU (libx264)" goto UNIONE_FALLITA
+echo.
+        echo        La codifica con %VENC_NOME% non e' riuscita: rifaccio l'unione con la CPU.
+if exist "%OUT%" del "%OUT%" >nul 2>&1
+ffmpeg -nostdin -y -hide_banner -loglevel info -stats -f concat -safe 0 -i "VIDEO\_lista.txt" -c:v libx264 -preset veryfast -crf 20 -fps_mode cfr -c:a aac -b:a 192k -ar 44100 "%OUT%"
+if %errorlevel% equ 0 if exist "%OUT%" goto UNITO_OK
+:UNIONE_FALLITA
 
 :: Errore: pulizia e non cancella nulla dai file originali
 echo.
@@ -359,10 +412,12 @@ goto :eof
 # Aggiornamento automatico da GitHub (lanciato da avvio.bat, che non esegue mai queste righe da solo)
 # (v19) Versione e novita' di avvio.bat: le legge anche l'avvio.bat vecchio prima di aggiornarlo. Non cambiarne il formato;
 #       a ogni versione nuova di avvio.bat si alza il numero e si aggiunge una riga di novita' (testo senza accenti).
-# AVVIO_VERSIONE=29.0|FINE
+# AVVIO_VERSIONE=36.0|FINE
 # AVVIO_NOVITA|17|La finestra si apre ingrandita ma tiene in alto i pulsanti riduci a icona e chiudi (prima lo schermo intero li toglieva).|FINE
 # AVVIO_NOVITA|19|Prima di aggiornare avvio.bat ti mostra cosa cambia, come gia' fa per il programma. Dopo un aggiornamento di avvio.bat le novita' te le mostra una volta sola, al primo avvio.|FINE
 # AVVIO_NOVITA|29|I video della cartella VIDEO si uniscono nell'ordine giusto (1, 2, 3 ... 10, 24) anche quando nel nome c'e' una data o altre cifre.|FINE
+# AVVIO_NOVITA|30|Unione dei video piu' veloce: su CPU Intel usa Quick Sync, altrimenti la GPU NVIDIA (NVENC), altrimenti la CPU; se l'acceleratore non va si rifa' da sola con la CPU.|FINE
+# AVVIO_NOVITA|36|L'unione dei video parte solo con esattamente 6 video nella cartella VIDEO: con un numero diverso AVVIO si ferma, ti dice quanti e quali video ha trovato e non tocca nessun file.|FINE
 # Uscite: 0 = tutto gia' aggiornato, 2 = GitHub non raggiungibile, 3 = aggiornamento annullato, 10 = aggiornato
 $ErrorActionPreference = 'Stop'
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
