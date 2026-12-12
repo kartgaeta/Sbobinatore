@@ -227,7 +227,7 @@ echo    L'unione parte SOLO con esattamente %VIDEO_RICHIESTI% video.
 echo ========================================================
 echo.
 echo        Video trovati nella cartella VIDEO, nell'ordine in cui verrebbero uniti:
-powershell -NoProfile -Command "$exts = @('.mp4','.mkv','.mov','.avi','.webm','.m4v','.wmv','.flv','.ts','.mpg','.mpeg'); $files = Get-ChildItem -Path 'VIDEO' -File | Where-Object { ($exts -contains $_.Extension.ToLower()) -and ($_.BaseName -notlike '_v[0-9][0-9][0-9][0-9]') } | Sort-Object { [regex]::Replace($_.BaseName, '\d+', { param($m) $m.Value.PadLeft(30, '0') }) }, Name; $n = 0; foreach($f in $files){ $n++; Write-Host ('         {0} - {1}' -f $n, $f.Name) }; $altri = @(Get-ChildItem -Path 'VIDEO' -File | Where-Object { -not ($exts -contains $_.Extension.ToLower()) -and ($_.Name -ne '_lista.txt') }); if ($altri.Count -gt 0) { Write-Host ''; Write-Host '       File ignorati, non sono video riconosciuti:'; foreach($a in $altri){ Write-Host ('         ' + $a.Name) } }"
+powershell -NoProfile -Command "$exts = @('.mp4','.mkv','.mov','.avi','.webm','.m4v','.wmv','.flv','.ts','.mpg','.mpeg'); $files = Get-ChildItem -Path 'VIDEO' -File | Where-Object { ($exts -contains $_.Extension.ToLower()) -and ($_.BaseName -notlike '_v[0-9][0-9][0-9][0-9]') } | Sort-Object { [regex]::Replace($_.BaseName, '\d+', { param($m) $m.Value.PadLeft(30, '0') }) }, Name; $n = 0; foreach($f in $files){ $n++; Write-Host ('         {0} - {1}' -f $n, $f.Name) }; $altri = @(Get-ChildItem -Path 'VIDEO' -File | Where-Object { -not ($exts -contains $_.Extension.ToLower()) -and ($_.Name -ne '_lista.txt') -and ($_.Name -ne '_originali.txt') }); if ($altri.Count -gt 0) { Write-Host ''; Write-Host '       File ignorati, non sono video riconosciuti:'; foreach($a in $altri){ Write-Host ('         ' + $a.Name) } }"
 echo.
 if %VIDEO_N% lss %VIDEO_RICHIESTI% echo        Ne devi aggiungere %VIDEO_MANCANO%, poi riapri AVVIO.
 if %VIDEO_N% gtr %VIDEO_RICHIESTI% echo        Ne devi togliere %VIDEO_TROPPI%, poi riapri AVVIO.
@@ -239,6 +239,7 @@ exit
 
 :VIDEO_NUMERO_OK
         echo        Trovati %VIDEO_N% video da unire.
+        echo        Se l'unione riesce, i video originali vanno nel Cestino di Windows.
 
 :: --- Controllo FFmpeg (lo installa da solo se manca) ---
 where ffmpeg >nul 2>&1
@@ -276,7 +277,7 @@ goto NOME_LIBERO
 ::       ci sono altre cifre come la data. Prima si univano tutte le cifre in un numero troppo grande e l'ordine saltava.
 echo.
         echo        Preparazione sequenza video in corso...
-powershell -NoProfile -Command "$exts = @('.mp4','.mkv','.mov','.avi','.webm','.m4v','.wmv','.flv','.ts','.mpg','.mpeg'); $files = Get-ChildItem -Path 'VIDEO' -File | Where-Object { ($exts -contains $_.Extension.ToLower()) -and ($_.BaseName -notlike '_v[0-9][0-9][0-9][0-9]') } | Sort-Object { [regex]::Replace($_.BaseName, '\d+', { param($m) $m.Value.PadLeft(30, '0') }) }, Name; $n = 0; $list = ''; foreach($f in $files){ $n++; $nuovo = '_v{0:D4}{1}' -f $n, $f.Extension; $list += \"file '$nuovo'`r`n\"; Copy-Item -LiteralPath $f.FullName -Destination (Join-Path 'VIDEO' $nuovo); Write-Host ('       {0} - \"{1}\"' -f $n, $f.Name) } Set-Content -Path 'VIDEO\_lista.txt' -Value $list -NoNewline -Encoding ascii"
+powershell -NoProfile -Command "$exts = @('.mp4','.mkv','.mov','.avi','.webm','.m4v','.wmv','.flv','.ts','.mpg','.mpeg'); $files = Get-ChildItem -Path 'VIDEO' -File | Where-Object { ($exts -contains $_.Extension.ToLower()) -and ($_.BaseName -notlike '_v[0-9][0-9][0-9][0-9]') } | Sort-Object { [regex]::Replace($_.BaseName, '\d+', { param($m) $m.Value.PadLeft(30, '0') }) }, Name; $n = 0; $list = ''; foreach($f in $files){ $n++; $nuovo = '_v{0:D4}{1}' -f $n, $f.Extension; $list += \"file '$nuovo'`r`n\"; Copy-Item -LiteralPath $f.FullName -Destination (Join-Path 'VIDEO' $nuovo); Write-Host ('       {0} - \"{1}\"' -f $n, $f.Name) } Set-Content -Path 'VIDEO\_lista.txt' -Value $list -NoNewline -Encoding ascii; Set-Content -Path 'VIDEO\_originali.txt' -Value @($files.FullName) -Encoding UTF8"
 
 :: (v29.1) Codifica accelerata: CPU Intel -> Quick Sync (QSV); altrimenti GPU NVIDIA -> NVENC; altrimenti CPU (libx264).
 ::        Ogni scelta viene prima provata su 1 secondo di video finto: se il driver non la supporta si passa alla successiva.
@@ -318,13 +319,15 @@ if exist "%OUT%" del "%OUT%" >nul 2>&1
 del /q "VIDEO\_v*.mp4" >nul 2>&1
 del /q "VIDEO\_v*.mkv" >nul 2>&1
 del /q "VIDEO\_v*.webm" >nul 2>&1
+if exist "VIDEO\_lista.txt" for /f "tokens=2 delims='" %%X in (VIDEO\_lista.txt) do del /q "VIDEO\%%X" >nul 2>&1
 del "VIDEO\_lista.txt" >nul 2>&1
+del "VIDEO\_originali.txt" >nul 2>&1
 echo.
 pause
 goto FINE_VIDEO
 
 :UNITO_OK
-:: Unione riuscita: rimuove i file temporanei _v* e i video originali appena uniti
+:: Unione riuscita: rimuove le copie temporanee _v* (i loro nomi sono in _lista.txt)
 del /q "VIDEO\_v*.mp4" >nul 2>&1
 del /q "VIDEO\_v*.mkv" >nul 2>&1
 del /q "VIDEO\_v*.webm" >nul 2>&1
@@ -333,6 +336,11 @@ del "VIDEO\_lista.txt" >nul 2>&1
 echo.
         echo        Video unito creato con successo: %OUT%
         echo        Cartella VIDEO ripulita dai file temporanei.
+:: (v38) i video originali appena uniti vanno nel Cestino di Windows (recuperabili), solo se il video unito
+::       dura quanto gli originali messi insieme. Il codice PowerShell e' in fondo, tra le righe CESTINOPS.
+set "CESTINO_BAT=%~f0"
+set "CESTINO_OUT=%OUT%"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$t=[IO.File]::ReadAllText($env:CESTINO_BAT); $i=$t.IndexOf('#==CESTI'+'NOPS==#'); $j=$t.IndexOf('#==CESTI'+'NOPS_FINE==#'); if ($i -ge 0 -and $j -gt $i) { Invoke-Expression $t.Substring($i, $j-$i) }"
 timeout /t 3 >nul
 :FINE_VIDEO
 
@@ -411,17 +419,99 @@ echo no> ".tesseract_no"
 attrib +h ".tesseract_no" >nul 2>&1
 goto :eof
 
+#==CESTINOPS==#
+# (v38) Dopo un'unione riuscita i video originali vanno nel Cestino di Windows (si possono recuperare da li').
+#       Lanciato da avvio.bat, che non esegue mai queste righe da solo. Prima controlla con ffprobe che il video unito
+#       duri quanto gli originali messi insieme: se no, o se non riesce a leggerlo, non tocca niente.
+#       Se un video e' troppo grande per il Cestino, Windows chiede se cancellarlo per sempre: se rispondi no, resta dov'e'.
+$ErrorActionPreference = 'Continue'
+$elenco = 'VIDEO\_originali.txt'
+if (-not (Test-Path -LiteralPath $elenco)) { exit 0 }
+$orig = @(Get-Content -LiteralPath $elenco -Encoding UTF8 | ForEach-Object { $_.Trim() } | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
+if ($orig.Count -eq 0) { Remove-Item -LiteralPath $elenco -Force -ErrorAction SilentlyContinue; exit 0 }
+function Get-Durata([string]$f) {
+    try {
+        $righe = @(& ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 -i $f 2>$null)
+        if ($LASTEXITCODE -ne 0) { return -1.0 }
+        $d = @($righe | Where-Object { ([string]$_).Trim() })
+        if ($d.Count -eq 0) { return -1.0 }
+        return [double]::Parse(([string]$d[0]).Trim(), [Globalization.CultureInfo]::InvariantCulture)
+    } catch { return -1.0 }
+}
+if (Get-Command ffprobe -ErrorAction SilentlyContinue) {
+    $dUnito = Get-Durata $env:CESTINO_OUT
+    $somma = 0.0
+    $letti = $true
+    foreach ($f in $orig) { $x = Get-Durata $f; if ($x -lt 0) { $letti = $false; break }; $somma += $x }
+    $motivo = $null
+    if ($dUnito -lt 0) { $motivo = 'non riesco a leggere la durata del video unito' }
+    elseif (-not $letti) { $motivo = 'non riesco a leggere la durata di uno dei video originali' }
+    elseif ($dUnito -lt ($somma * 0.98 - 5)) { $motivo = ('il video unito dura ' + [math]::Round($dUnito / 60) + ' min, ma gli originali insieme ' + [math]::Round($somma / 60) + ' min') }
+    if ($motivo) {
+        Write-Host ('       [ATTENZIONE] ' + $motivo + '.')
+        Write-Host '       Per sicurezza i video originali restano nella cartella VIDEO: controlla il video unito.'
+        Write-Host '       Prima della prossima unione toglili tu dalla cartella VIDEO, altrimenti AVVIO li conta di nuovo.'
+        Remove-Item -LiteralPath $elenco -Force -ErrorAction SilentlyContinue
+        exit 1
+    }
+}
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class CestinoSbobina {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct SHFILEOPSTRUCT {
+        public IntPtr hwnd;
+        public uint wFunc;
+        public string pFrom;
+        public string pTo;
+        public ushort fFlags;
+        public bool fAnyOperationsAborted;
+        public IntPtr hNameMappings;
+        public string lpszProgressTitle;
+    }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHFileOperation(ref SHFILEOPSTRUCT op);
+    // FO_DELETE con FOF_ALLOWUNDO (Cestino) + FOF_NOCONFIRMATION + FOF_SILENT + FOF_WANTNUKEWARNING
+    // (FOF_WANTNUKEWARNING: se il file non puo' andare nel Cestino Windows chiede prima di cancellarlo per sempre)
+    public static int Cestina(string percorso) {
+        SHFILEOPSTRUCT op = new SHFILEOPSTRUCT();
+        op.wFunc = 3;
+        op.pFrom = percorso + "\0";
+        op.pTo = null;
+        op.fFlags = (ushort)(0x0040 | 0x0010 | 0x0004 | 0x4000);
+        return SHFileOperation(ref op);
+    }
+}
+'@
+$spostati = 0
+$rimasti = @()
+foreach ($f in $orig) {
+    try { [void][CestinoSbobina]::Cestina([IO.Path]::GetFullPath($f)) } catch {}
+    if (Test-Path -LiteralPath $f) { $rimasti += $f } else { $spostati++ }
+}
+if ($spostati -gt 0) { Write-Host ('       Video originali appena uniti spostati nel Cestino di Windows: ' + $spostati + " (se serve li recuperi da li').") }
+if ($rimasti.Count -gt 0) {
+    Write-Host '       [ATTENZIONE] Questi video originali sono rimasti nella cartella VIDEO:'
+    foreach ($f in $rimasti) { Write-Host ('         ' + [IO.Path]::GetFileName($f)) }
+    Write-Host '       Toglili tu prima della prossima unione, altrimenti AVVIO li conta di nuovo.'
+}
+Remove-Item -LiteralPath $elenco -Force -ErrorAction SilentlyContinue
+exit 0
+#==CESTINOPS_FINE==#
+
 #==OTAPS==#
 # Aggiornamento automatico da GitHub (lanciato da avvio.bat, che non esegue mai queste righe da solo)
 # (v19) Versione e novita' di avvio.bat: le legge anche l'avvio.bat vecchio prima di aggiornarlo. Non cambiarne il formato;
 #       a ogni versione nuova di avvio.bat si alza il numero e si aggiunge una riga di novita' (testo senza accenti).
-# AVVIO_VERSIONE=37.0|FINE
+# AVVIO_VERSIONE=38.0|FINE
 # AVVIO_NOVITA|17|La finestra si apre ingrandita ma tiene in alto i pulsanti riduci a icona e chiudi (prima lo schermo intero li toglieva).|FINE
 # AVVIO_NOVITA|19|Prima di aggiornare avvio.bat ti mostra cosa cambia, come gia' fa per il programma. Dopo un aggiornamento di avvio.bat le novita' te le mostra una volta sola, al primo avvio.|FINE
 # AVVIO_NOVITA|29|I video della cartella VIDEO si uniscono nell'ordine giusto (1, 2, 3 ... 10, 24) anche quando nel nome c'e' una data o altre cifre.|FINE
 # AVVIO_NOVITA|30|Unione dei video piu' veloce: su CPU Intel usa Quick Sync, altrimenti la GPU NVIDIA (NVENC), altrimenti la CPU; se l'acceleratore non va si rifa' da sola con la CPU.|FINE
 # AVVIO_NOVITA|36|L'unione dei video parte solo con esattamente 6 video nella cartella VIDEO: con un numero diverso AVVIO si ferma, ti dice quanti e quali video ha trovato e non tocca nessun file.|FINE
 # AVVIO_NOVITA|37|Prima controlla gli aggiornamenti e solo dopo unisce i video: se arriva un avvio.bat nuovo, l'unione usa gia' le regole nuove (prima univa con quelle vecchie e si aggiornava dopo).|FINE
+# AVVIO_NOVITA|38|Dopo un'unione riuscita i video originali vanno nel Cestino di Windows (si possono recuperare), cosi' la cartella VIDEO e' pronta per la lezione dopo. Prima controlla che il video unito duri quanto gli originali: se no, non tocca niente.|FINE
 # Uscite: 0 = tutto gia' aggiornato, 2 = GitHub non raggiungibile, 3 = aggiornamento annullato, 10 = aggiornato
 $ErrorActionPreference = 'Stop'
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
