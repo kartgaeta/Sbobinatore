@@ -1,0 +1,5 @@
+# I .bat restano ESATTAMENTE come li carichi (righe Windows CRLF): niente conversioni,
+# cosi' avvio.bat arriva giusto sia scaricandolo da GitHub sia con l'aggiornamento automatico.
+*.bat -text
+*.cmd -text
+*.pyc binary
